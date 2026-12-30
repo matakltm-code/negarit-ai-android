@@ -56,9 +56,9 @@ This repository includes two GitHub Actions workflows under `.github/workflows/`
 | --- | --- | --- |
 | **Triggers** | Pull requests to `main`, pushes to `main`, manual dispatch | SemVer tag pushes (`v*.*.*`) and manual `workflow_dispatch` |
 | **Stage 1 (Parallel)** | `unit-and-lint`, `secret-and-hygiene`, `native-16kb-audit` | Reuses Stage 1 checks from `ci-checks.yml` |
-| **Stage 2 / Output** | Uploads **CI Artifacts** (`negarit-ai-debug.apk`, optional signed release APK/AAB, `SHA256SUMS.txt`) for 30 days — **does not publish a GitHub Release** | Publishes a permanent **GitHub Release** with auto-generated git changelog notes, `SHA256SUMS.txt`, debug APK, release APK, and release AAB |
-| **Missing Signing Secrets** | Skips release signing gracefully; debug APK still succeeds | **Fails hard** on tag pushes (never fakes a signed release). Manual test runs may explicitly opt into `allow_unsigned: true`, publishing clearly labeled `-unsigned` artifacts |
-| **Permissions** | `contents: read` | `contents: write` on publish job only |
+| **Stage 2 / Output** | Uploads **CI Artifacts** (`negarit-ai-debug.apk`, optional signed release APK/AAB, `SHA256SUMS.txt`) for 30 days **and** on `main` pushes updates the rolling **`latest`** GitHub Release so newest APKs appear directly in the Releases tab | Publishes a permanent versioned **GitHub Release** (`v*.*.*`) with auto-generated git changelog notes, `SHA256SUMS.txt`, debug APK, release APK, and release AAB |
+| **Missing Signing Secrets** | Skips release signing gracefully; debug APK still builds and publishes to `latest` | **Fails hard** on tag pushes (never fakes a signed release). Manual test runs may explicitly opt into `allow_unsigned: true`, publishing clearly labeled `-unsigned` artifacts |
+| **Permissions** | `contents: read` (CI/build), `contents: write` (`publish-latest-release` only) | `contents: write` on publish job only |
 
 Both workflows use the runner's **preinstalled Android SDK** (`ANDROID_HOME`) with `yes | sdkmanager --licenses || true` and `actions/setup-java@v5` (Temurin JDK 21) so builds run reliably on `ubuntu-26.04` without legacy `tools` package or `cmdline-tools` downgrade issues.
 

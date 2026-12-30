@@ -5,7 +5,7 @@ This repository uses GitHub Actions under `.github/workflows/` to run parallel q
 ## Workflows & Topology
 
 ### 1. `.github/workflows/ci-checks.yml` (PRs & `main`)
-Runs on pull requests to `main`, pushes to `main`, manual `workflow_dispatch`, and as a reusable Stage 1 gate for `release.yml`. It **never** publishes GitHub Releases on normal commits.
+Runs on pull requests to `main`, pushes to `main`, manual `workflow_dispatch`, and as a reusable Stage 1 gate for `release.yml`.
 
 - **Stage 1 (Parallel)**
   - `unit-and-lint`: Runs `./gradlew testDebugUnitTest lintDebug` with Temurin JDK 21 (`actions/setup-java@v5`), the runner's preinstalled Android SDK (`ANDROID_HOME`), and Gradle caching; uploads JUnit XML and Lint HTML/XML reports with `if-no-files-found: ignore`.
@@ -13,6 +13,8 @@ Runs on pull requests to `main`, pushes to `main`, manual `workflow_dispatch`, a
   - `native-16kb-audit`: Runs `.github/scripts/check_16kb_alignment.py` to check ELF64 `PT_LOAD` segment alignment (`>= 16384` bytes) and uncompressed APK ZIP entry offsets for 64-bit `.so` libraries (`arm64-v8a`, `x86_64`). Passes cleanly when no native `.so` binaries are bundled yet.
 - **Stage 2 (Sequential — `main` pushes & direct dispatch only)**
   - `build-artifacts`: Waits for all three Stage 1 jobs. Always builds `negarit-ai-debug.apk`. When all 4 signing secrets are configured, also builds signed `negarit-ai-release.apk` and `negarit-ai-release.aab`, audits them for 16 KB alignment, generates `SHA256SUMS.txt`, and uploads `negarit-ai-ci-artifacts` (30-day retention). When signing secrets are absent (forks/PRs), release signing is skipped gracefully without failing the debug build.
+- **Stage 3 (Sequential — `main` pushes only)**
+  - `publish-latest-release`: Downloads `negarit-ai-ci-artifacts`, force-moves the rolling `latest` tag to the commit SHA, clears any stale assets from the previous `latest` release, and publishes/updates the **`latest`** GitHub Release (`permissions: contents: write`) so the newest APKs always appear directly in the repository's **Releases** sidebar.
 
 ### 2. `.github/workflows/release.yml` (Tags `v*.*.*` & Manual Dispatch)
 Triggers on SemVer tags (`v0.1.0`, `v0.1.0-beta.1`, `v1.2.0-rc.1`) or manual `workflow_dispatch` with inputs:

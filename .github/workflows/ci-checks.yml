@@ -432,3 +432,96 @@ jobs:
           path: dist/
           if-no-files-found: error
           retention-days: 30
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # Stage 3 (Sequential): Publish rolling 'latest' GitHub Release on main pushes
+  # Surfaces the newest APKs directly in the repository Releases sidebar while
+  # keeping versioned v*.*.* releases handled separately by release.yml.
+  # ────────────────────────────────────────────────────────────────────────────
+  publish-latest-release:
+    name: Publish Latest GitHub Release
+    needs: [ build-artifacts ]
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && inputs.is_reusable != true }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Download built APK/AAB artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: negarit-ai-ci-artifacts
+          path: dist
+
+      - name: Verify downloaded artifacts
+        run: |
+          ls -lh dist/
+          test -f dist/negarit-ai-debug.apk
+          test -f dist/SHA256SUMS.txt
+
+      - name: Update rolling 'latest' git tag to current commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -f latest "${GITHUB_SHA}"
+          git push -f origin latest
+
+      - name: Generate rolling release notes
+        env:
+          SHORT_SHA: ""
+          RUN_URL: "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+        run: |
+          SHORT_SHA=$(git rev-parse --short HEAD)
+          COMMIT_MSG=$(git log -1 --pretty=%B | head -n 1)
+          echo "SHORT_SHA=${SHORT_SHA}" >> "${GITHUB_ENV}"
+
+          if [ -f dist/negarit-ai-release.apk ]; then
+            SIGNING_NOTE="Includes signed \`negarit-ai-release.apk\` and \`negarit-ai-release.aab\` alongside \`negarit-ai-debug.apk\`."
+          else
+            SIGNING_NOTE="Release signing secrets are not yet configured, so only \`negarit-ai-debug.apk\` (installable for testing) and \`SHA256SUMS.txt\` are attached. Add the 4 signing secrets in repo settings to also attach signed release APK/AAB."
+          fi
+
+          {
+            echo "## Latest Build — \`main\` (\`${SHORT_SHA}\`)"
+            echo ""
+            echo "**Commit:** ${COMMIT_MSG}"
+            echo "**Workflow run:** ${RUN_URL}"
+            echo ""
+            echo "${SIGNING_NOTE}"
+            echo ""
+            echo "> This rolling \`latest\` release updates automatically on every passing push to \`main\`. For formal SemVer releases (e.g. \`v0.1.0\`), push a tag or run **Versioned Release Pipeline** (\`release.yml\`)."
+            echo ""
+            echo "### SHA-256 Checksums"
+            echo '```text'
+            cat dist/SHA256SUMS.txt
+            echo '```'
+          } > latest-release-notes.md
+          cat latest-release-notes.md
+
+      - name: Clear stale assets from previous 'latest' release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view latest >/dev/null 2>&1; then
+            for asset in $(gh release view latest --json assets --jq '.assets[].name'); do
+              gh release delete-asset latest "${asset}" --yes || true
+            done
+          fi
+
+      - name: Publish or update 'latest' GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: "Latest Build (main · ${{ env.SHORT_SHA }})"
+          body_path: latest-release-notes.md
+          draft: false
+          prerelease: false
+          make_latest: "true"
+          files: |
+            dist/*
+
