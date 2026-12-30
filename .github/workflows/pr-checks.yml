@@ -1,0 +1,176 @@
+name: PR Checks
+
+on:
+  pull_request:
+    branches: [ main ]
+    paths-ignore:
+      - 'docs/**'
+      - 'README.md'
+      - '**/*.md'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+env:
+  JAVA_VERSION: "21"
+  DEBUG_STORE_PASS: "android"
+  DEBUG_KEY_ALIAS: "androiddebugkey"
+  DEBUG_KEY_PASS: "android"
+  GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx4g -Dorg.gradle.parallel=true"
+
+jobs:
+  # ────────────────────────────────────────────────────────────────────────────
+  # Parallel Check 1 (~10s): Secret, keystore & template hygiene scan
+  # ────────────────────────────────────────────────────────────────────────────
+  fast-checks:
+    name: Secret & Hygiene Scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Scan secrets, keystores, template hygiene & native .so files
+        run: |
+          python3 - <<'EOF'
+          import json, pathlib, re, subprocess, sys
+
+          tracked = subprocess.check_output(["git", "ls-files"], text=True).splitlines()
+          errors = []
+
+          forbidden_patterns = [
+              (r"\.jks$", "Java KeyStore (.jks) committed"),
+              (r"\.keystore$", "Android keystore (.keystore) committed"),
+              (r"\.p12$|\.pfx$", "PKCS#12 certificate archive committed"),
+              (r"\.pem$|\.key$", "Private key/PEM file committed"),
+              (r"(^|/)\.env$", "Unencrypted .env file committed"),
+              (r"(^|/)local\.properties$", "Machine-specific local.properties committed"),
+          ]
+
+          for path in tracked:
+              for pattern, reason in forbidden_patterns:
+                  if re.search(pattern, path, re.IGNORECASE):
+                      errors.append(f"{path}: {reason}")
+
+          secret_regexes = [
+              (r"-----BEGIN (RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----", "Embedded private key block"),
+              (r"AIza[0-9A-Za-z_\-]{35}", "Potential Google/Firebase API key"),
+              (r"ghp_[0-9A-Za-z]{36}", "Potential GitHub personal access token"),
+              (r"AKIA[0-9A-Z]{16}", "Potential AWS access key ID"),
+          ]
+
+          scan_exts = {".kt", ".kts", ".java", ".xml", ".json", ".properties", ".yml", ".yaml", ".md", ".sh", ".py"}
+          for rel in tracked:
+              p = pathlib.Path(rel)
+              if p.suffix.lower() not in scan_exts or not p.is_file():
+                  continue
+              if rel.startswith(".github/workflows/"):
+                  continue
+              content = p.read_text(encoding="utf-8", errors="ignore")
+              for pattern, reason in secret_regexes:
+                  if re.search(pattern, content):
+                      errors.append(f"{rel}: {reason}")
+
+          strings_xml = pathlib.Path("app/src/main/res/values/strings.xml")
+          if strings_xml.exists() and ">My Application<" in strings_xml.read_text(encoding="utf-8"):
+              errors.append("app/src/main/res/values/strings.xml still uses template app_name 'My Application'")
+
+          settings = pathlib.Path("settings.gradle.kts")
+          if settings.exists() and 'rootProject.name = "My Application"' in settings.read_text(encoding="utf-8"):
+              errors.append('settings.gradle.kts still uses template rootProject.name "My Application"')
+
+          gradle_app = pathlib.Path("app/build.gradle.kts")
+          if gradle_app.exists() and 'applicationId = "com.example"' in gradle_app.read_text(encoding="utf-8"):
+              errors.append('app/build.gradle.kts still uses template applicationId "com.example"')
+
+          meta = pathlib.Path("metadata.json")
+          if meta.exists():
+              data = json.loads(meta.read_text(encoding="utf-8"))
+              if not str(data.get("name", "")).strip():
+                  errors.append("metadata.json name field is empty")
+              if not str(data.get("description", "")).strip():
+                  errors.append("metadata.json description field is empty")
+
+          so_files = [p for p in tracked if p.startswith("app/src/") and p.endswith(".so")]
+          print(f"Native .so files in app/src: {len(so_files)}")
+
+          if errors:
+              print("::error::Secret & hygiene scan failed:")
+              for e in errors:
+                  print(f"  - {e}")
+              sys.exit(1)
+          print(f"PASS: Scanned {len(tracked)} tracked files — clean.")
+          EOF
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # Parallel Check 2: Unit tests & Android Lint (read-only PR gate)
+  # ────────────────────────────────────────────────────────────────────────────
+  pr-checks:
+    name: Unit Tests & Lint (PR)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Set up JDK 21 (Temurin)
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+
+      - name: Set up Android SDK (preinstalled)
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [ ! -d "${SDK_ROOT}" ]; then
+            echo "::error::Preinstalled Android SDK not found at ${SDK_ROOT}"
+            exit 1
+          fi
+          echo "ANDROID_HOME=${SDK_ROOT}" >> "${GITHUB_ENV}"
+          echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "${GITHUB_ENV}"
+          [ -d "${SDK_ROOT}/cmdline-tools/latest/bin" ] && echo "${SDK_ROOT}/cmdline-tools/latest/bin" >> "${GITHUB_PATH}"
+          [ -d "${SDK_ROOT}/platform-tools" ] && echo "${SDK_ROOT}/platform-tools" >> "${GITHUB_PATH}"
+          SDKMANAGER="${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+          [ -x "${SDKMANAGER}" ] && (yes | "${SDKMANAGER}" --licenses >/dev/null || true)
+          echo "Using Android SDK at ${SDK_ROOT}"
+
+      - name: Set up Gradle with caching
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
+
+      - name: Prepare Gradle wrapper & ephemeral debug keystore
+        run: |
+          chmod +x ./gradlew
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -keystore debug.keystore \
+              -storepass "${DEBUG_STORE_PASS}" -alias "${DEBUG_KEY_ALIAS}" -keypass "${DEBUG_KEY_PASS}" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Negarit CI Debug,O=Negarit AI,C=ET"
+          fi
+
+      - name: Run unit tests and Android Lint
+        run: ./gradlew --build-cache --configuration-cache --stacktrace testDebugUnitTest lintDebug
+
+      - name: Upload JUnit XML & Lint reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pr-test-and-lint-reports
+          path: |
+            app/build/test-results/testDebugUnitTest/
+            app/build/reports/lint-results-debug.html
+            app/build/reports/lint-results-debug.xml
+          if-no-files-found: ignore
+          retention-days: 14

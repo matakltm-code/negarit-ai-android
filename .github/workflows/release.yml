@@ -76,6 +76,22 @@ jobs:
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || secrets.ANDROID_KEYALIAS }}
           KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
+          S_B64=$([ -n "${KEYSTORE_B64}" ] && echo "✅ set" || echo "❌ missing")
+          S_PASS=$([ -n "${KEYSTORE_PASS}" ] && echo "✅ set" || echo "❌ missing")
+          S_ALIAS=$([ -n "${KEY_ALIAS}" ] && echo "✅ set" || echo "❌ missing")
+          S_KPASS=$([ -n "${KEY_PASS}" ] && echo "✅ set" || echo "❌ missing")
+
+          {
+            echo "### Release Signing Secrets Check"
+            echo "| Secret Name | Status |"
+            echo "| --- | --- |"
+            echo "| \`ANDROID_KEYSTORE_BASE64\` | ${S_B64} |"
+            echo "| \`ANDROID_KEYSTORE_PASSWORD\` | ${S_PASS} |"
+            echo "| \`ANDROID_KEY_ALIAS\` / \`ANDROID_KEYALIAS\` | ${S_ALIAS} |"
+            echo "| \`ANDROID_KEY_PASSWORD\` | ${S_KPASS} |"
+            echo ""
+          } >> "${GITHUB_STEP_SUMMARY}"
+
           MISSING=""
           [ -z "${KEYSTORE_B64}" ] && MISSING="${MISSING} ANDROID_KEYSTORE_BASE64"
           [ -z "${KEYSTORE_PASS}" ] && MISSING="${MISSING} ANDROID_KEYSTORE_PASSWORD"
@@ -207,7 +223,7 @@ jobs:
               p = pathlib.Path(rel)
               if p.suffix.lower() not in scan_exts or not p.is_file():
                   continue
-              if rel in (".github/workflows/ci-checks.yml", ".github/workflows/release.yml"):
+              if rel.startswith(".github/workflows/"):
                   continue
               content = p.read_text(encoding="utf-8", errors="ignore")
               for pattern, reason in secret_regexes:
@@ -508,6 +524,30 @@ jobs:
           prerelease: ${{ needs.preflight.outputs.is_prerelease == 'true' }}
           files: |
             release-assets/*
+
+      - name: Write release summary link & asset table
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.preflight.outputs.tag }}
+          RELEASE_TITLE: ${{ needs.preflight.outputs.release_title }}
+        run: |
+          RELEASE_URL=$(gh release view "${TAG}" --json url --jq '.url' || echo "")
+          {
+            echo "### Published Versioned Release"
+            if [ -n "${RELEASE_URL}" ]; then
+              echo "**Release:** [${RELEASE_TITLE}](${RELEASE_URL})"
+            else
+              echo "**Release:** ${RELEASE_TITLE} (\`${TAG}\`)"
+            fi
+            echo ""
+            echo "| Asset | Size |"
+            echo "| --- | --- |"
+            for f in release-assets/*; do
+              NAME=$(basename "$f")
+              SIZE=$(du -h "$f" | cut -f1)
+              echo "| \`${NAME}\` | ${SIZE} |"
+            done
+          } >> "${GITHUB_STEP_SUMMARY}"
 
       - name: Shred decoded release keystore
         if: always()

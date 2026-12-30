@@ -48,17 +48,17 @@
 
 ## CI/CD & GitHub Releases
 
-This repository includes two GitHub Actions workflows under `.github/workflows/` (full reference in [`docs/ci-cd.md`](docs/ci-cd.md)):
+This repository includes three GitHub Actions workflows under `.github/workflows/` (full reference in [`docs/ci-cd.md`](docs/ci-cd.md)):
 
 ### CI Artifacts vs. Versioned Releases
 
-| Aspect | `ci-checks.yml` (CI Checks & Build) | `release.yml` (Versioned Release Pipeline) |
-| --- | --- | --- |
-| **Triggers** | Pull requests & pushes to `main` (ignores `docs/**`, `README.md`, `**/*.md`), manual dispatch | SemVer tag pushes (`v*.*.*`) and manual `workflow_dispatch` |
-| **Stage 1 (~10s)** | `fast-checks` (secrets, keystores, template hygiene, native `.so` detection); PRs run `pr-checks` in parallel | `preflight` (fail-fast signing check, SemVer validation, `versionCode`, release title, secret/hygiene scan) |
-| **Stage 2 (Single Gradle Pass)** | `build-and-publish` (`main` / manual): runs tests, lint, debug APK, optional signed release APK/AAB, 16 KB audit, `SHA256SUMS.txt`, and updates the rolling **`latest`** GitHub Release (`Negarit AI v<ver>-dev.<run> · <date> (<sha>)`) from the **same VM** | `build-and-release`: stamps `versionCode`/`versionName`, runs tests, lint, debug APK, release APK/AAB, 16 KB audit, `SHA256SUMS.txt`, categorized changelog (`Features`, `Fixes`, `CI & Docs`, `Other`), and publishes the versioned **GitHub Release** (`Negarit AI vX.Y.Z — <headline> (Build <code>)` or `[Stable/Alpha/Beta/RC]`) |
-| **Missing Signing Secrets** | Skips release signing gracefully; debug APK still builds and publishes to `latest` | **Fails hard** on tag pushes (never fakes a signed release). Manual test runs may explicitly opt into `allow_unsigned: true`, publishing clearly labeled `-unsigned` artifacts |
-| **Permissions** | `contents: read` (scan/PR), `contents: write` (`build-and-publish` only) | `contents: read` (preflight), `contents: write` (`build-and-release` only) |
+| Aspect | `pr-checks.yml` (PRs) | `ci-checks.yml` (`main` & Manual) | `release.yml` (Versioned Releases) |
+| --- | --- | --- | --- |
+| **Triggers** | Pull requests to `main` (ignores docs) | Pushes to `main` (ignores docs), manual `workflow_dispatch` | SemVer tag pushes (`v*.*.*`) and manual `workflow_dispatch` |
+| **Stage 1 (~10s)** | `fast-checks` + `pr-checks` run in parallel (read-only) | `fast-checks` (secrets, keystores, hygiene, native `.so`) | `preflight` (fail-fast signing check + summary table, SemVer, `versionCode`, release title, hygiene scan) |
+| **Stage 2 (Single Gradle Pass)** | Tests & Android Lint + report upload | `build-and-publish`: signing diagnostics table, tests, lint, debug APK, optional signed release APK/AAB, 16 KB audit, `SHA256SUMS.txt`, and recreates the rolling **`latest`** GitHub Release with a fresh timestamp on both `push` and manual dispatch on `main` | `build-and-release`: stamps `versionCode`/`versionName`, runs tests, lint, debug APK, release APK/AAB, 16 KB audit, `SHA256SUMS.txt`, categorized changelog, and publishes the versioned **GitHub Release** |
+| **Missing Signing Secrets** | N/A | Shows exact `SET`/`MISSING` status table in the Actions summary; builds and releases `debug.apk` only | **Fails hard** on tag pushes (never fakes a signed release). Manual test runs may opt into `allow_unsigned: true` (`-unsigned` artifacts) |
+| **Permissions** | `contents: read` | `contents: read` (scan), `contents: write` (`build-and-publish` only) | `contents: read` (preflight), `contents: write` (`build-and-release` only) |
 
 Both workflows use the runner's **preinstalled Android SDK** (`ANDROID_HOME`) with `yes | sdkmanager --licenses || true`, `--build-cache --configuration-cache`, and `actions/setup-java@v5` (Temurin JDK 21) so builds run reliably on `ubuntu-26.04` without legacy `tools` package or `cmdline-tools` downgrade issues.
 

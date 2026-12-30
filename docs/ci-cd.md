@@ -4,18 +4,21 @@ This repository uses streamlined GitHub Actions workflows under `.github/workflo
 
 ## Workflows & Fast Topology
 
-### 1. `.github/workflows/ci-checks.yml` (PRs & `main`)
-Runs on pull requests and pushes to `main` (ignoring docs-only commits under `docs/**`, `README.md`, and `**/*.md`), plus manual `workflow_dispatch`. Outdated runs are cancelled automatically (`cancel-in-progress: true`).
-
+### 1. `.github/workflows/pr-checks.yml` (Pull Requests)
+Runs on pull requests targeting `main` (ignoring docs-only commits under `docs/**`, `README.md`, and `**/*.md`). Outdated runs are cancelled automatically (`cancel-in-progress: true`).
 - **`fast-checks` (~10s)** — Scans tracked files for leaked keystores/secrets, verifies starter template metadata is removed, and reports any `.so` binaries under `app/src`.
-- **`pr-checks` (PRs only, parallel with `fast-checks`)** — Runs `./gradlew --build-cache --configuration-cache testDebugUnitTest lintDebug` and uploads JUnit XML + Lint reports.
-- **`build-and-publish` (`main` push & manual dispatch)** — Runs **one single Gradle pass** (`testDebugUnitTest lintDebug assembleDebug`, plus signed `assembleRelease bundleRelease` when signing secrets exist), audits 16 KB page alignment, writes `SHA256SUMS.txt`, uploads artifacts, and publishes the rolling **`latest`** GitHub Release on the same runner VM (no extra runner boot/download hop).
+- **`pr-checks` (parallel with `fast-checks`)** — Runs `./gradlew --build-cache --configuration-cache testDebugUnitTest lintDebug` with read-only permissions and uploads JUnit XML + Lint reports.
+
+### 2. `.github/workflows/ci-checks.yml` (`main` Push & Manual Dispatch)
+Runs on pushes to `main` (ignoring docs-only commits) and manual `workflow_dispatch`, so push runs show a clean 2-step graph with no skipped PR job. Outdated runs cancel automatically.
+- **`fast-checks` (~10s)** — Secret, keystore, template hygiene, and native `.so` scan.
+- **`build-and-publish`** — Logs a boolean-only signing secrets status table to the Actions summary, validates the keystore with `keytool` when all 4 secrets exist, runs **one single Gradle pass** (`testDebugUnitTest lintDebug assembleDebug`, plus signed `assembleRelease bundleRelease` when secrets exist), audits 16 KB page alignment, writes `SHA256SUMS.txt`, uploads artifacts, and recreates the rolling **`latest`** GitHub Release (`gh release delete` + `gh release create --latest --verify-tag`) on both `push` and manual dispatch on `main` so `published_at` always refreshes to the newest build.
 
 **Rolling `latest` Release Naming:**
 - Title: `Negarit AI v<versionName>-dev.<run_number> · <YYYY-MM-DD> (<short-sha>)`
 - Assets: `negarit-ai-v<versionName>-dev.<run_number>-<short-sha>-debug.apk` (plus `-release.apk` / `-release.aab` when signed) and `SHA256SUMS.txt`.
 
-### 2. `.github/workflows/release.yml` (Tags `v*.*.*` & Manual Dispatch)
+### 3. `.github/workflows/release.yml` (Tags `v*.*.*` & Manual Dispatch)
 Triggers on SemVer tags (`v0.1.0`, `v0.1.0-beta.1`, `v1.2.0-rc.1`) or manual `workflow_dispatch` with inputs:
 - `version_tag`: SemVer release tag (e.g. `v0.1.0`)
 - `release_title`: Optional short headline (e.g. `Bilingual UI & Model Manager`)
