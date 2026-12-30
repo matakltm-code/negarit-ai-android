@@ -6,29 +6,29 @@ on:
       - 'v*.*.*'
   workflow_dispatch:
     inputs:
-      release_type:
-        description: "SemVer bump type (used for manual dispatch)"
+      version_tag:
+        description: "SemVer release tag (e.g. v0.1.0, v0.1.0-beta.1, v1.2.0-rc.1)"
         required: true
-        type: choice
-        default: patch
-        options:
-          - patch
-          - minor
-          - major
-          - prerelease
-      prerelease_label:
-        description: "Pre-release identifier when release_type=prerelease (e.g. alpha.1, beta.2, rc.1)"
-        required: false
         type: string
-        default: "rc.1"
+        default: "v0.1.0"
+      prerelease:
+        description: "Mark GitHub Release as prerelease (auto-enabled for -alpha/-beta/-rc tags)"
+        required: false
+        type: boolean
+        default: false
       draft:
         description: "Publish GitHub Release as draft"
         required: false
         type: boolean
         default: false
+      allow_unsigned:
+        description: "Manual test only: allow clearly labeled -unsigned release artifacts if signing secrets are absent"
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ github.ref }}-${{ inputs.version_tag || 'tag' }}
   cancel-in-progress: false
 
 permissions: {}
@@ -41,7 +41,7 @@ env:
 
 jobs:
   # ────────────────────────────────────────────────────────────────────────────
-  # 1. Validate SemVer tag/bump and derive strictly monotonic Android versionCode
+  # 1. Validate SemVer tag and derive strictly monotonic Android versionCode
   # ────────────────────────────────────────────────────────────────────────────
   validate-version:
     name: Validate SemVer & versionCode
@@ -67,8 +67,8 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           REF_NAME: ${{ github.ref_name }}
-          RELEASE_TYPE: ${{ inputs.release_type }}
-          PRERELEASE_LABEL: ${{ inputs.prerelease_label }}
+          VERSION_TAG_INPUT: ${{ inputs.version_tag }}
+          PRERELEASE_INPUT: ${{ inputs.prerelease }}
           DRAFT_INPUT: ${{ inputs.draft }}
           RUN_NUMBER: ${{ github.run_number }}
         run: |
@@ -87,55 +87,27 @@ jobs:
           event_name = os.environ["EVENT_NAME"]
           run_number = int(os.environ["RUN_NUMBER"])
           draft = os.environ.get("DRAFT_INPUT", "false").lower() == "true"
+          prerelease_flag = os.environ.get("PRERELEASE_INPUT", "false").lower() == "true"
 
           if event_name == "push":
               tag = os.environ["REF_NAME"].strip()
-              m = SEMVER_RE.match(tag)
-              if not m:
-                  print(f"::error::Invalid SemVer tag '{tag}'. Expected vX.Y.Z or vX.Y.Z-(alpha|beta|rc).N")
-                  sys.exit(1)
-              major, minor, patch = int(m.group("major")), int(m.group("minor")), int(m.group("patch"))
-              pre = m.group("pre")
-              all_tags = git_tags()
-              prev_tag = next((t for t in all_tags if t != tag), "")
           else:
-              release_type = os.environ["RELEASE_TYPE"]
-              pre_label = (os.environ.get("PRERELEASE_LABEL") or "rc.1").strip()
-              all_tags = git_tags()
-              prev_tag = all_tags[0] if all_tags else ""
-              if prev_tag:
-                  pm = SEMVER_RE.match(prev_tag)
-                  major, minor, patch = int(pm.group("major")), int(pm.group("minor")), int(pm.group("patch"))
-              else:
-                  major, minor, patch = 1, 0, 0
+              tag = (os.environ.get("VERSION_TAG_INPUT") or "").strip()
 
-              pre = None
-              if release_type == "major":
-                  major, minor, patch = major + 1, 0, 0
-              elif release_type == "minor":
-                  minor, patch = minor + 1, 0
-              elif release_type == "patch":
-                  patch = patch + 1
-              elif release_type == "prerelease":
-                  if not re.match(r"^(alpha|beta|rc)(\.[0-9A-Za-z-]+)?$", pre_label):
-                      print(f"::error::Invalid prerelease_label '{pre_label}'. Use alpha.1, beta.2, or rc.1")
-                      sys.exit(1)
-                  patch = patch + 1
-                  pre = pre_label
-              else:
-                  print(f"::error::Unknown release_type '{release_type}'")
-                  sys.exit(1)
+          m = SEMVER_RE.match(tag)
+          if not m:
+              print(f"::error::Invalid SemVer tag '{tag}'. Expected format: vX.Y.Z or vX.Y.Z-(alpha|beta|rc).N")
+              sys.exit(1)
 
-              tag = f"v{major}.{minor}.{patch}" + (f"-{pre}" if pre else "")
-
+          pre = m.group("pre")
           version = tag[1:]
-          is_prerelease = pre is not None
-          # Auto-draft alpha builds if draft wasn't explicitly set
-          if pre and pre.startswith("alpha"):
-              draft = True
+          is_prerelease = prerelease_flag or (pre is not None)
+
+          all_tags = git_tags()
+          prev_tag = next((t for t in all_tags if t != tag), "")
 
           # Monotonically increasing Android versionCode derived from run number and tag count
-          tag_count = len(git_tags())
+          tag_count = len(all_tags)
           version_code = 10000 + (run_number * 10) + (tag_count % 10)
           if not (1 <= version_code <= 2_100_000_000):
               print(f"::error::Calculated versionCode {version_code} is out of Android bounds")
@@ -149,12 +121,14 @@ jobs:
               f.write(f"is_draft={str(draft).lower()}\n")
               f.write(f"previous_tag={prev_tag}\n")
 
-          print(f"Resolved release: tag={tag}, version={version}, versionCode={version_code}, "
-                f"prerelease={is_prerelease}, draft={draft}, previous_tag={prev_tag or '<none>'}")
+          print(
+              f"Resolved release: tag={tag}, version={version}, versionCode={version_code}, "
+              f"prerelease={is_prerelease}, draft={draft}, previous_tag={prev_tag or '<none>'}"
+          )
           EOF
 
   # ────────────────────────────────────────────────────────────────────────────
-  # 2. Reuse Stage 1 checks (unit-and-lint, secret-and-hygiene, native-16kb-audit)
+  # 2. Reuse Stage 1 checks from ci-checks.yml (parallel unit/lint/hygiene/16kb)
   # ────────────────────────────────────────────────────────────────────────────
   checks:
     name: Stage 1 CI Checks
@@ -164,34 +138,44 @@ jobs:
       is_reusable: true
 
   # ────────────────────────────────────────────────────────────────────────────
-  # 3. Build signed Release APK + AAB + Debug APK, verify checksums, publish Release
+  # 3. Build artifacts, verify checksums & 16 KB alignment, publish GitHub Release
   # ────────────────────────────────────────────────────────────────────────────
   build-and-release:
-    name: Build Signed Artifacts & Publish Release
+    name: Build Artifacts & Publish Release
     needs: [ validate-version, checks ]
     runs-on: ubuntu-latest
     timeout-minutes: 35
     permissions:
       contents: write
     steps:
-      - name: Verify required release signing secrets (fail hard if missing)
+      - name: Check release signing secrets
+        id: signing
         env:
+          EVENT_NAME: ${{ github.event_name }}
+          ALLOW_UNSIGNED: ${{ inputs.allow_unsigned || false }}
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          # Accept both ANDROID_KEY_ALIAS and ANDROID_KEYALIAS so either secret naming works seamlessly
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || secrets.ANDROID_KEYALIAS }}
           KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           MISSING=""
           [ -z "${KEYSTORE_B64}" ] && MISSING="${MISSING} ANDROID_KEYSTORE_BASE64"
           [ -z "${KEYSTORE_PASS}" ] && MISSING="${MISSING} ANDROID_KEYSTORE_PASSWORD"
-          [ -z "${KEY_ALIAS}" ] && MISSING="${MISSING} ANDROID_KEY_ALIAS"
+          [ -z "${KEY_ALIAS}" ] && MISSING="${MISSING} ANDROID_KEY_ALIAS/ANDROID_KEYALIAS"
           [ -z "${KEY_PASS}" ] && MISSING="${MISSING} ANDROID_KEY_PASSWORD"
-          if [ -n "${MISSING}" ]; then
+
+          if [ -z "${MISSING}" ]; then
+            echo "signed=true" >> "${GITHUB_OUTPUT}"
+            echo "PASS: All 4 release signing secrets are present — building signed release artifacts."
+          elif [ "${EVENT_NAME}" = "workflow_dispatch" ] && [ "${ALLOW_UNSIGNED}" = "true" ]; then
+            echo "signed=false" >> "${GITHUB_OUTPUT}"
+            echo "::warning::Missing signing secrets (${MISSING}). Proceeding with explicitly allowed UNSIGNED test build (artifacts will be labeled -unsigned)."
+          else
             echo "::error::Release aborted — missing required GitHub Actions secrets:${MISSING}"
-            echo "Configure these under Settings -> Secrets and variables -> Actions. See docs/ci-cd.md."
+            echo "Add them under Settings -> Secrets and variables -> Actions, or re-run manually with allow_unsigned=true for a clearly labeled unsigned test build."
             exit 1
           fi
-          echo "PASS: All 4 release signing secrets are present."
 
       - name: Checkout full repository history
         uses: actions/checkout@v4
@@ -204,7 +188,7 @@ jobs:
           distribution: temurin
           java-version: ${{ env.JAVA_VERSION }}
 
-      - name: Set up Android SDK
+      - name: Set up Android SDK (preinstalled runner SDK)
         run: |
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           if [ ! -d "${SDK_ROOT}" ]; then
@@ -228,7 +212,7 @@ jobs:
       - name: Set up Gradle with caching
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Ensure gradlew executable & generate CI debug keystore
+      - name: Ensure gradlew executable & generate ephemeral CI debug keystore
         run: |
           chmod +x ./gradlew
           if [ ! -f debug.keystore ]; then
@@ -243,10 +227,11 @@ jobs:
               -dname "CN=Negarit CI Debug,O=Negarit AI,C=ET"
           fi
 
-      - name: Stamp versionCode and versionName into runner build workspace
+      - name: Stamp versionCode and versionName in runner workspace
         env:
           VERSION_NAME: ${{ needs.validate-version.outputs.version }}
           VERSION_CODE: ${{ needs.validate-version.outputs.version_code }}
+          IS_SIGNED: ${{ steps.signing.outputs.signed }}
         run: |
           python3 - <<'EOF'
           import os, pathlib, re, sys
@@ -255,6 +240,7 @@ jobs:
           text = gradle_file.read_text(encoding="utf-8")
           new_code = os.environ["VERSION_CODE"]
           new_name = os.environ["VERSION_NAME"]
+          is_signed = os.environ["IS_SIGNED"] == "true"
 
           updated, c1 = re.subn(r'versionCode\s*=\s*\d+', f'versionCode = {new_code}', text, count=1)
           updated, c2 = re.subn(r'versionName\s*=\s*"[^"]+"', f'versionName = "{new_name}"', updated, count=1)
@@ -262,43 +248,73 @@ jobs:
               print("::error::Failed to update versionCode/versionName in app/build.gradle.kts")
               sys.exit(1)
 
+          if not is_signed:
+              # Runner-only workspace override for explicitly allowed unsigned manual test builds
+              updated, c3 = re.subn(
+                  r'signingConfig\s*=\s*signingConfigs\.getByName\("release"\)',
+                  'signingConfig = null',
+                  updated,
+                  count=1
+              )
+              if c3 != 1:
+                  print("::error::Could not strip release signingConfig for unsigned test build")
+                  sys.exit(1)
+              print("Unsigned test mode enabled in runner workspace (release signingConfig = null).")
+
           gradle_file.write_text(updated, encoding="utf-8")
           print(f"Stamped app/build.gradle.kts -> versionCode={new_code}, versionName={new_name}")
           EOF
 
       - name: Decode and verify release keystore
+        if: steps.signing.outputs.signed == 'true'
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || secrets.ANDROID_KEYALIAS }}
         run: |
           KEYSTORE_FILE="${RUNNER_TEMP}/release-upload.jks"
           printf '%s' "${ANDROID_KEYSTORE_BASE64}" | base64 --decode > "${KEYSTORE_FILE}"
-          keytool -list -keystore "${KEYSTORE_FILE}" -storepass "${ANDROID_KEYSTORE_PASSWORD}" -alias "${ANDROID_KEY_ALIAS}" > /dev/null
-          echo "PASS: Keystore decoded and alias verified."
+          keytool -list \
+            -keystore "${KEYSTORE_FILE}" \
+            -storepass "${ANDROID_KEYSTORE_PASSWORD}" \
+            -alias "${KEY_ALIAS}" > /dev/null
+          echo "PASS: Release keystore decoded and alias verified."
 
-      - name: Build Debug APK, Signed Release APK, and Signed Release AAB
+      - name: Build Debug APK, Release APK, and Release AAB
         env:
+          IS_SIGNED: ${{ steps.signing.outputs.signed }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || secrets.ANDROID_KEYALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           VERSION: ${{ needs.validate-version.outputs.version }}
         run: |
-          KEYSTORE_FILE="${RUNNER_TEMP}/release-upload.jks"
-          export KEYSTORE_PATH="${KEYSTORE_FILE}"
-          export STORE_PASSWORD="${ANDROID_KEYSTORE_PASSWORD}"
-          export KEY_PASSWORD="${ANDROID_KEY_PASSWORD}"
-
-          ./gradlew --no-daemon --stacktrace assembleDebug assembleRelease bundleRelease \
-            -Pandroid.injected.signing.store.file="${KEYSTORE_FILE}" \
-            -Pandroid.injected.signing.store.password="${ANDROID_KEYSTORE_PASSWORD}" \
-            -Pandroid.injected.signing.key.alias="${ANDROID_KEY_ALIAS}" \
-            -Pandroid.injected.signing.key.password="${ANDROID_KEY_PASSWORD}"
-
           mkdir -p release-assets
-          cp app/build/outputs/apk/debug/app-debug.apk "release-assets/negarit-ai-${VERSION}-debug.apk"
-          cp app/build/outputs/apk/release/app-release.apk "release-assets/negarit-ai-${VERSION}-release.apk"
-          cp app/build/outputs/bundle/release/app-release.aab "release-assets/negarit-ai-${VERSION}-release.aab"
+
+          if [ "${IS_SIGNED}" = "true" ]; then
+            KEYSTORE_FILE="${RUNNER_TEMP}/release-upload.jks"
+            export KEYSTORE_PATH="${KEYSTORE_FILE}"
+            export STORE_PASSWORD="${ANDROID_KEYSTORE_PASSWORD}"
+            export KEY_PASSWORD="${ANDROID_KEY_PASSWORD}"
+
+            ./gradlew --no-daemon --stacktrace assembleDebug assembleRelease bundleRelease \
+              -Pandroid.injected.signing.store.file="${KEYSTORE_FILE}" \
+              -Pandroid.injected.signing.store.password="${ANDROID_KEYSTORE_PASSWORD}" \
+              -Pandroid.injected.signing.key.alias="${KEY_ALIAS}" \
+              -Pandroid.injected.signing.key.password="${ANDROID_KEY_PASSWORD}"
+
+            cp app/build/outputs/apk/debug/app-debug.apk "release-assets/negarit-ai-${VERSION}-debug.apk"
+            cp app/build/outputs/apk/release/app-release.apk "release-assets/negarit-ai-${VERSION}-release.apk"
+            cp app/build/outputs/bundle/release/app-release.aab "release-assets/negarit-ai-${VERSION}-release.aab"
+          else
+            ./gradlew --no-daemon --stacktrace assembleDebug assembleRelease bundleRelease
+
+            cp app/build/outputs/apk/debug/app-debug.apk "release-assets/negarit-ai-${VERSION}-debug.apk"
+            UNSIGNED_APK=$(ls app/build/outputs/apk/release/*.apk | head -n 1)
+            UNSIGNED_AAB=$(ls app/build/outputs/bundle/release/*.aab | head -n 1)
+            cp "${UNSIGNED_APK}" "release-assets/negarit-ai-${VERSION}-release-unsigned.apk"
+            cp "${UNSIGNED_AAB}" "release-assets/negarit-ai-${VERSION}-release-unsigned.aab"
+          fi
+          ls -lh release-assets/
 
       - name: Run 16 KB ELF/ZIP alignment audit on release artifacts
         run: |
@@ -318,6 +334,7 @@ jobs:
           VERSION_CODE: ${{ needs.validate-version.outputs.version_code }}
           TAG: ${{ needs.validate-version.outputs.tag }}
           PREV_TAG: ${{ needs.validate-version.outputs.previous_tag }}
+          IS_SIGNED: ${{ steps.signing.outputs.signed }}
         run: |
           python3 - <<'EOF'
           import os, subprocess, textwrap
@@ -326,6 +343,7 @@ jobs:
           version_code = os.environ["VERSION_CODE"]
           tag = os.environ["TAG"]
           prev_tag = os.environ.get("PREV_TAG", "").strip()
+          is_signed = os.environ["IS_SIGNED"] == "true"
 
           cmd = ["git", "log", "--pretty=format:- %s (%h)"]
           if prev_tag:
@@ -336,12 +354,22 @@ jobs:
           commits = subprocess.check_output(cmd, text=True).strip() or "- Initial Negarit AI Android release"
           range_label = f"{prev_tag} → {tag}" if prev_tag else f"Initial release ({tag})"
 
-          header = f"## Negarit AI {tag} (`versionCode {version_code}`)\n\n**Changes ({range_label}):**\n{commits}\n"
+          signing_notice = (
+              ""
+              if is_signed
+              else "\n> ⚠️ **UNSIGNED TEST BUILD**: Signing secrets were absent during this manual dispatch run. "
+                   "Do **not** upload `-unsigned` artifacts to Google Play.\n"
+          )
+          rel_apk = f"negarit-ai-{version}-release.apk" if is_signed else f"negarit-ai-{version}-release-unsigned.apk"
+          rel_aab = f"negarit-ai-{version}-release.aab" if is_signed else f"negarit-ai-{version}-release-unsigned.aab"
+          rel_label = "Signed" if is_signed else "Unsigned test"
+
+          header = f"## Negarit AI {tag} (`versionCode {version_code}`)\n{signing_notice}\n**Changes ({range_label}):**\n{commits}\n"
           footer = textwrap.dedent(f"""
               ### Attached Artifacts
-              - `negarit-ai-{version}-debug.apk` — Debug build for local QA & testing
-              - `negarit-ai-{version}-release.apk` — Signed release APK
-              - `negarit-ai-{version}-release.aab` — Signed Android App Bundle for Google Play
+              - `negarit-ai-{version}-debug.apk` — Debug APK for QA & local testing
+              - `{rel_apk}` — {rel_label} release APK
+              - `{rel_aab}` — {rel_label} Android App Bundle (AAB)
               - `SHA256SUMS.txt` — SHA-256 verification checksums
 
               ### Verify Checksums
@@ -368,7 +396,7 @@ jobs:
             git push origin "${TAG}"
           fi
 
-      - name: Publish GitHub Release with signed artifacts
+      - name: Publish GitHub Release with all artifacts & checksums
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.validate-version.outputs.tag }}
@@ -377,10 +405,7 @@ jobs:
           draft: ${{ needs.validate-version.outputs.is_draft == 'true' }}
           prerelease: ${{ needs.validate-version.outputs.is_prerelease == 'true' }}
           files: |
-            release-assets/negarit-ai-${{ needs.validate-version.outputs.version }}-debug.apk
-            release-assets/negarit-ai-${{ needs.validate-version.outputs.version }}-release.apk
-            release-assets/negarit-ai-${{ needs.validate-version.outputs.version }}-release.aab
-            release-assets/SHA256SUMS.txt
+            release-assets/*
 
       - name: Shred decoded release keystore
         if: always()
