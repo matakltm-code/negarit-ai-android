@@ -4,19 +4,25 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateIntOffsetAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -25,6 +31,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -40,11 +47,13 @@ import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.EditNote
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FlashlightOn
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Sms
+import androidx.compose.material.icons.filled.StopCircle
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -56,6 +65,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -63,37 +76,71 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.example.model.ActionPlan
+import com.example.model.AudioCaptureMode
 import com.example.model.UserPreferences
+import com.example.model.VoicePipelineState
 import com.example.ui.PendingConfirmationState
 import com.example.ui.VoiceHubUiState
+import com.example.ui.components.StatusPill
 import com.example.ui.components.TonalCard
 import com.example.ui.theme.MonoSmallStyle
 import com.example.ui.theme.NotoSansEthiopicFamily
-import com.example.ui.theme.bilingualFontFamily
+import com.example.ui.theme.forBilingualText
 import kotlin.math.ceil
+import kotlin.math.roundToInt
 
 @Composable
 fun VoiceHubScreen(
     uiState: VoiceHubUiState,
     preferences: UserPreferences,
+    isVoiceServiceRunning: Boolean,
     onMicOrbClick: () -> Unit,
+    onKillPipeline: () -> Unit,
     onQuickIntent: (String) -> Unit,
     onConfirmAction: () -> Unit,
+    onManualLaunchAction: () -> Unit,
     onCancelAction: () -> Unit,
     onDismissBanner: () -> Unit,
     onToggleOverlayPreview: () -> Unit,
+    onHideOverlayPreview: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Box(
+    val extraScrollBottomPadding = when {
+        uiState.confirmation != null -> 240.dp
+        uiState.executionBanner != null && uiState.showFloatingOverlayPreview -> 168.dp
+        uiState.executionBanner != null -> 96.dp
+        uiState.showFloatingOverlayPreview -> 96.dp
+        else -> 24.dp
+    }
+
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
         contentAlignment = Alignment.TopCenter
     ) {
+        val density = LocalDensity.current
+        val containerWidthPx = with(density) { maxWidth.toPx() }
+        val containerHeightPx = with(density) { maxHeight.toPx() }
+        val edgeMarginPx = with(density) { 12.dp.toPx() }
+        val dockedReservePx = with(density) {
+            when {
+                uiState.confirmation != null -> 198.dp.toPx()
+                uiState.executionBanner != null -> 88.dp.toPx()
+                else -> 16.dp.toPx()
+            }
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -126,8 +173,8 @@ fun VoiceHubScreen(
                         )
                         Text(
                             text = preferences.selectedLanguage.statusLabel,
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontFamily = bilingualFontFamily(preferences.selectedLanguage.statusLabel)
+                            style = MaterialTheme.typography.labelLarge.forBilingualText(
+                                preferences.selectedLanguage.statusLabel
                             ),
                             color = MaterialTheme.colorScheme.onSurface
                         )
@@ -172,14 +219,14 @@ fun VoiceHubScreen(
                                 modifier = Modifier.size(20.dp)
                             )
                         }
-                        Column {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
                                 text = "Floating Overlay Bubble",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "Preview how Negarit floats over other apps",
+                                text = "Drag to move, snaps to screen edge",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -196,9 +243,9 @@ fun VoiceHubScreen(
                         border = BorderStroke(
                             1.dp,
                             if (uiState.showFloatingOverlayPreview) {
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
                             } else {
-                                MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)
+                                MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)
                             }
                         ),
                         modifier = Modifier
@@ -213,9 +260,9 @@ fun VoiceHubScreen(
                         ) {
                             Text(
                                 text = if (uiState.showFloatingOverlayPreview) "Hide" else "Preview",
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.labelLarge,
                                 color = if (uiState.showFloatingOverlayPreview) {
-                                    MaterialTheme.colorScheme.primary
+                                    MaterialTheme.colorScheme.onPrimaryContainer
                                 } else {
                                     MaterialTheme.colorScheme.secondary
                                 }
@@ -225,7 +272,7 @@ fun VoiceHubScreen(
                 }
             }
 
-            // Centerpiece: Pulsating Voice Orb + Live Transcript Box
+            // Centerpiece: Pulsating Voice Orb + Synchronized Transcript Box
             TonalCard(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                 cornerRadius = 24.dp
@@ -233,10 +280,57 @@ fun VoiceHubScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 24.dp),
+                        .padding(horizontal = 20.dp, vertical = 22.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(18.dp)
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
+                    // Pipeline state + Live/Simulated badge + one-tap Kill Switch
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val stateColor = when (uiState.pipelineState) {
+                            is VoicePipelineState.Error -> MaterialTheme.colorScheme.error
+                            is VoicePipelineState.Done -> MaterialTheme.colorScheme.primary
+                            VoicePipelineState.AwaitingConfirm -> MaterialTheme.colorScheme.secondary
+                            VoicePipelineState.Idle -> MaterialTheme.colorScheme.onSurfaceVariant
+                            else -> MaterialTheme.colorScheme.primary
+                        }
+                        val stateContainer = when (uiState.pipelineState) {
+                            is VoicePipelineState.Error -> MaterialTheme.colorScheme.errorContainer
+                            is VoicePipelineState.Done -> MaterialTheme.colorScheme.primaryContainer
+                            VoicePipelineState.AwaitingConfirm -> MaterialTheme.colorScheme.secondaryContainer
+                            VoicePipelineState.Idle -> MaterialTheme.colorScheme.surfaceContainerHigh
+                            else -> MaterialTheme.colorScheme.primaryContainer
+                        }
+                        StatusPill(
+                            text = uiState.pipelineState.label,
+                            containerColor = stateContainer,
+                            contentColor = stateColor,
+                            borderColor = stateColor.copy(alpha = 0.45f)
+                        )
+                        val isLive = uiState.captureMode == AudioCaptureMode.LIVE_AUDIO
+                        StatusPill(
+                            text = if (isLive) "Live Audio" else "Simulated",
+                            containerColor = if (isLive) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            },
+                            contentColor = if (isLive) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.secondary
+                            },
+                            borderColor = if (isLive) {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                            } else {
+                                MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)
+                            }
+                        )
+                    }
+
                     PulsingVoiceOrb(
                         isListening = uiState.isListening,
                         onClick = onMicOrbClick
@@ -248,13 +342,36 @@ fun VoiceHubScreen(
                         } else {
                             "ለመናገር ይጫኑ / Tap to Speak"
                         },
-                        style = MaterialTheme.typography.headlineSmall.copy(
-                            fontFamily = NotoSansEthiopicFamily,
-                            fontWeight = FontWeight.SemiBold
-                        ),
+                        style = MaterialTheme.typography.headlineSmall.forBilingualText("ለመናገር"),
                         color = MaterialTheme.colorScheme.onSurface,
                         textAlign = TextAlign.Center
                     )
+
+                    if (uiState.pipelineState.isActive || isVoiceServiceRunning) {
+                        Button(
+                            onClick = onKillPipeline,
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.errorContainer,
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer
+                            ),
+                            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("btn_kill_pipeline")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.StopCircle,
+                                contentDescription = "Stop voice pipeline",
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "አቁም / Stop Pipeline",
+                                style = MaterialTheme.typography.labelLarge.forBilingualText("አቁም")
+                            )
+                        }
+                    }
 
                     // Live Local Transcript Box
                     TonalCard(
@@ -264,130 +381,41 @@ fun VoiceHubScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(12.dp),
+                                .padding(14.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text(
-                                text = "Live Local Transcript",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = uiState.transcriptText,
-                                style = MaterialTheme.typography.bodyLarge.copy(
-                                    fontFamily = bilingualFontFamily(uiState.transcriptText)
-                                ),
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            HorizontalDivider(
-                                color = MaterialTheme.colorScheme.outlineVariant,
-                                thickness = 1.dp
-                            )
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = uiState.extractedIntentText,
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontFamily = bilingualFontFamily(uiState.extractedIntentText)
-                                    ),
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.weight(1f)
+                                    text = "Live Local Transcript",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                Spacer(modifier = Modifier.width(8.dp))
                                 Text(
                                     text = uiState.tierLatencyTag,
                                     style = MonoSmallStyle,
                                     color = MaterialTheme.colorScheme.secondary
                                 )
                             }
-                        }
-                    }
-                }
-            }
-
-            // Active 5-Second Safety Confirmation Card
-            AnimatedVisibility(
-                visible = uiState.confirmation != null,
-                enter = fadeIn(tween(200)) + slideInVertically { it / 4 },
-                exit = fadeOut(tween(150))
-            ) {
-                uiState.confirmation?.let { confirm ->
-                    SafetyConfirmationCard(
-                        state = confirm,
-                        onConfirm = onConfirmAction,
-                        onCancel = onCancelAction
-                    )
-                }
-            }
-
-            // Execution Feedback Banner
-            AnimatedVisibility(visible = uiState.executionBanner != null) {
-                uiState.executionBanner?.let { bannerText ->
-                    val isWarning = uiState.executionBannerIsWarning
-                    TonalCard(
-                        containerColor = if (isWarning) {
-                            MaterialTheme.colorScheme.secondaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.primaryContainer
-                        },
-                        borderColor = if (isWarning) {
-                            MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f)
-                        } else {
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-                        }
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                modifier = Modifier.weight(1f),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (isWarning) Icons.Filled.Shield else Icons.Filled.CheckCircle,
-                                    contentDescription = null,
-                                    tint = if (isWarning) {
-                                        MaterialTheme.colorScheme.onSecondaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.onPrimaryContainer
-                                    },
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Text(
-                                    text = bannerText,
-                                    style = MaterialTheme.typography.labelLarge.copy(
-                                        fontFamily = bilingualFontFamily(bannerText)
-                                    ),
-                                    color = if (isWarning) {
-                                        MaterialTheme.colorScheme.onSecondaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.onPrimaryContainer
-                                    }
-                                )
-                            }
-                            IconButton(
-                                onClick = onDismissBanner,
-                                modifier = Modifier.testTag("btn_dismiss_banner")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Close,
-                                    contentDescription = "Dismiss feedback",
-                                    tint = if (isWarning) {
-                                        MaterialTheme.colorScheme.onSecondaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.onPrimaryContainer
-                                    },
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
+                            Text(
+                                text = uiState.transcriptText,
+                                style = MaterialTheme.typography.bodyLarge.forBilingualText(uiState.transcriptText),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant,
+                                thickness = 1.dp
+                            )
+                            Text(
+                                text = uiState.extractedIntentText,
+                                style = MaterialTheme.typography.labelLarge.forBilingualText(
+                                    uiState.extractedIntentText
+                                ),
+                                color = MaterialTheme.colorScheme.primary
+                            )
                         }
                     }
                 }
@@ -402,7 +430,7 @@ fun VoiceHubScreen(
                 ) {
                     Text(
                         text = "ፈጣን ትዕዛዞች / Quick Intents",
-                        style = MaterialTheme.typography.titleMedium.copy(fontFamily = NotoSansEthiopicFamily),
+                        style = MaterialTheme.typography.titleMedium.forBilingualText("ፈጣን"),
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
@@ -437,31 +465,211 @@ fun VoiceHubScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            // Dynamic bottom clearance so Quick Intents never hide behind docked overlays
+            Spacer(modifier = Modifier.height(extraScrollBottomPadding))
         }
 
-        // Floating Overlay Simulator Bubble
+        // Docked Bottom Area: 5s Safety Confirmation Card or Execution Banner (never clips Quick Intents)
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .widthIn(max = 520.dp)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            AnimatedVisibility(
+                visible = uiState.confirmation != null,
+                enter = fadeIn(tween(180)) + slideInVertically { it / 2 },
+                exit = fadeOut(tween(140)) + slideOutVertically { it / 2 }
+            ) {
+                uiState.confirmation?.let { confirm ->
+                    SafetyConfirmationCard(
+                        state = confirm,
+                        onConfirm = onConfirmAction,
+                        onManualLaunch = onManualLaunchAction,
+                        onCancel = onCancelAction
+                    )
+                }
+            }
+
+            AnimatedVisibility(
+                visible = uiState.confirmation == null && uiState.executionBanner != null,
+                enter = fadeIn(tween(160)) + slideInVertically { it / 2 },
+                exit = fadeOut(tween(130)) + slideOutVertically { it / 2 }
+            ) {
+                uiState.executionBanner?.let { bannerText ->
+                    val isError = uiState.executionBannerIsError
+                    val isWarning = uiState.executionBannerIsWarning
+                    val container = when {
+                        isError -> MaterialTheme.colorScheme.errorContainer
+                        isWarning -> MaterialTheme.colorScheme.secondaryContainer
+                        else -> MaterialTheme.colorScheme.primaryContainer
+                    }
+                    val content = when {
+                        isError -> MaterialTheme.colorScheme.onErrorContainer
+                        isWarning -> MaterialTheme.colorScheme.onSecondaryContainer
+                        else -> MaterialTheme.colorScheme.onPrimaryContainer
+                    }
+                    val border = when {
+                        isError -> MaterialTheme.colorScheme.error.copy(alpha = 0.6f)
+                        isWarning -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)
+                        else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                    }
+                    val icon = when {
+                        isError -> Icons.Filled.ErrorOutline
+                        isWarning -> Icons.Filled.Shield
+                        else -> Icons.Filled.CheckCircle
+                    }
+                    TonalCard(
+                        containerColor = container,
+                        borderColor = border
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = null,
+                                    tint = content,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = bannerText,
+                                    style = MaterialTheme.typography.labelLarge.forBilingualText(bannerText),
+                                    color = content
+                                )
+                            }
+                            IconButton(
+                                onClick = onDismissBanner,
+                                modifier = Modifier.testTag("btn_dismiss_banner")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = "Dismiss feedback",
+                                    tint = content,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Draggable Snap-to-Edge Floating Overlay Preview Bubble with Dismiss X
         AnimatedVisibility(
             visible = uiState.showFloatingOverlayPreview,
-            enter = fadeIn(tween(180)) + slideInVertically { it },
+            enter = fadeIn(tween(180)),
             exit = fadeOut(tween(150)),
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = 16.dp, bottom = 16.dp)
+            modifier = Modifier.fillMaxSize()
         ) {
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.primaryContainer,
-                border = BorderStroke(2.dp, MaterialTheme.colorScheme.secondary),
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .clickable { onMicOrbClick() }
-                    .testTag("floating_overlay_bubble")
+            DraggableOverlayBubble(
+                containerWidthPx = containerWidthPx,
+                containerHeightPx = containerHeightPx,
+                edgeMarginPx = edgeMarginPx,
+                bottomReservePx = dockedReservePx,
+                onTapToSpeak = onMicOrbClick,
+                onDismiss = onHideOverlayPreview
+            )
+        }
+    }
+}
+
+@Composable
+private fun DraggableOverlayBubble(
+    containerWidthPx: Float,
+    containerHeightPx: Float,
+    edgeMarginPx: Float,
+    bottomReservePx: Float,
+    onTapToSpeak: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    var bubbleSize by remember { mutableStateOf(IntSize.Zero) }
+    var isDragging by remember { mutableStateOf(false) }
+    var snappedRight by remember { mutableStateOf(true) }
+    var rawX by remember { mutableFloatStateOf(-1f) }
+    var rawY by remember { mutableFloatStateOf(-1f) }
+
+    val minX = edgeMarginPx
+    val maxX = (containerWidthPx - bubbleSize.width - edgeMarginPx).coerceAtLeast(minX)
+    val minY = edgeMarginPx
+    val maxY = (containerHeightPx - bubbleSize.height - bottomReservePx).coerceAtLeast(minY)
+
+    val restX = if (snappedRight) maxX else minX
+    val restY = if (rawY < 0f) maxY else rawY.coerceIn(minY, maxY)
+
+    val targetOffset = if (isDragging && rawX >= 0f && rawY >= 0f) {
+        IntOffset(rawX.coerceIn(minX, maxX).roundToInt(), rawY.coerceIn(minY, maxY).roundToInt())
+    } else {
+        IntOffset(restX.roundToInt(), restY.roundToInt())
+    }
+
+    val animatedOffset by animateIntOffsetAsState(
+        targetValue = targetOffset,
+        animationSpec = if (isDragging) {
+            spring(stiffness = Spring.StiffnessHigh)
+        } else {
+            spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow)
+        },
+        label = "overlaySnap"
+    )
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.primaryContainer,
+            border = BorderStroke(2.dp, MaterialTheme.colorScheme.secondary),
+            modifier = Modifier
+                .offset { animatedOffset }
+                .onSizeChanged { bubbleSize = it }
+                .pointerInput(containerWidthPx, containerHeightPx, bottomReservePx, bubbleSize) {
+                    detectDragGestures(
+                        onDragStart = {
+                            isDragging = true
+                            rawX = if (rawX < 0f) restX else rawX.coerceIn(minX, maxX)
+                            rawY = if (rawY < 0f) restY else rawY.coerceIn(minY, maxY)
+                        },
+                        onDrag = { change, dragAmount ->
+                            change.consume()
+                            rawX = (rawX + dragAmount.x).coerceIn(minX, maxX)
+                            rawY = (rawY + dragAmount.y).coerceIn(minY, maxY)
+                        },
+                        onDragEnd = {
+                            isDragging = false
+                            val centerX = rawX + bubbleSize.width / 2f
+                            snappedRight = centerX >= containerWidthPx / 2f
+                            rawX = if (snappedRight) maxX else minX
+                            rawY = rawY.coerceIn(minY, maxY)
+                        },
+                        onDragCancel = {
+                            isDragging = false
+                        }
+                    )
+                }
+                .testTag("floating_overlay_bubble")
+        ) {
+            Row(
+                modifier = Modifier.padding(start = 8.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
-                    modifier = Modifier.padding(start = 8.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable { onTapToSpeak() }
+                        .padding(vertical = 4.dp, horizontal = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Box(
                         modifier = Modifier
@@ -481,14 +689,26 @@ fun VoiceHubScreen(
                         Text(
                             text = "Negarit Overlay",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "Tap anywhere to speak",
-                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onPrimaryContainer
                         )
+                        Text(
+                            text = "Tap • Drag to snap",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
                     }
+                }
+
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.testTag("btn_close_overlay_bubble")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = "Hide floating overlay preview",
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
         }
@@ -600,10 +820,12 @@ private fun AnimatedWaveformBars() {
 private fun SafetyConfirmationCard(
     state: PendingConfirmationState,
     onConfirm: () -> Unit,
+    onManualLaunch: () -> Unit,
     onCancel: () -> Unit
 ) {
     val fraction = (state.remainingSeconds / state.totalSeconds).coerceIn(0f, 1f)
     val secsLeft = ceil(state.remainingSeconds).toInt().coerceAtLeast(1)
+    val allowManualAppLaunch = state.isHardBlockedByPolicy && state.plan is ActionPlan.LaunchAppIntent
 
     TonalCard(
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -637,8 +859,12 @@ private fun SafetyConfirmationCard(
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = "እርምጃውን ያረጋግጡ / Confirm Action",
-                            style = MaterialTheme.typography.titleMedium.copy(fontFamily = NotoSansEthiopicFamily),
+                            text = if (state.isHardBlockedByPolicy) {
+                                "የባንክ/ደህንነት ገደብ / Safety Gate"
+                            } else {
+                                "እርምጃውን ያረጋግጡ / Confirm Action"
+                            },
+                            style = MaterialTheme.typography.titleMedium.forBilingualText("እርምጃውን"),
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
@@ -650,6 +876,17 @@ private fun SafetyConfirmationCard(
                                 MaterialTheme.colorScheme.secondary
                             }
                         )
+                        if (state.isHardBlockedByPolicy) {
+                            Text(
+                                text = if (allowManualAppLaunch) {
+                                    "Automated voice control is blocked. You can cancel or explicitly open this app manually."
+                                } else {
+                                    "Automated execution is hard-blocked for USSD, password, PIN, or banking protection."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
                 Spacer(modifier = Modifier.width(8.dp))
@@ -702,28 +939,53 @@ private fun SafetyConfirmationCard(
                 ) {
                     Text(
                         text = "ሰርዝ / CANCEL",
-                        style = MaterialTheme.typography.labelLarge.copy(fontFamily = NotoSansEthiopicFamily),
+                        style = MaterialTheme.typography.labelLarge.forBilingualText("ሰርዝ"),
                         maxLines = 1
                     )
                 }
-                Button(
-                    onClick = onConfirm,
-                    shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary
-                    ),
-                    contentPadding = PaddingValues(vertical = 12.dp, horizontal = 12.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .testTag("btn_confirm_ok")
-                ) {
-                    Text(
-                        text = "አረጋግጥ / CONFIRM",
-                        style = MaterialTheme.typography.labelLarge.copy(fontFamily = NotoSansEthiopicFamily),
-                        maxLines = 1
-                    )
+                if (allowManualAppLaunch) {
+                    Button(
+                        onClick = onManualLaunch,
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                        ),
+                        contentPadding = PaddingValues(vertical = 12.dp, horizontal = 10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("btn_manual_launch")
+                    ) {
+                        Text(
+                            text = "Open Manually",
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1
+                        )
+                    }
+                } else {
+                    Button(
+                        onClick = onConfirm,
+                        enabled = !state.isHardBlockedByPolicy,
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            disabledContentColor = MaterialTheme.colorScheme.error
+                        ),
+                        contentPadding = PaddingValues(vertical = 12.dp, horizontal = 12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("btn_confirm_ok")
+                    ) {
+                        Text(
+                            text = if (state.isHardBlockedByPolicy) "BLOCKED" else "አረጋግጥ / CONFIRM",
+                            style = MaterialTheme.typography.labelLarge.forBilingualText("አረጋግጥ"),
+                            maxLines = 1
+                        )
+                    }
                 }
             }
         }
@@ -748,7 +1010,7 @@ private fun QuickIntentTile(
 ) {
     Surface(
         modifier = modifier
-            .heightIn(min = 92.dp)
+            .heightIn(min = 98.dp)
             .clip(RoundedCornerShape(16.dp))
             .clickable { onClick() }
             .testTag(spec.testTag),
@@ -773,11 +1035,11 @@ private fun QuickIntentTile(
                 )
                 Text(
                     text = spec.badgeAm,
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = NotoSansEthiopicFamily),
+                    style = MaterialTheme.typography.labelSmall.forBilingualText(spec.badgeAm),
                     color = MaterialTheme.colorScheme.secondary
                 )
             }
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
                     text = spec.titleEn,
                     style = MaterialTheme.typography.titleMedium,
@@ -785,7 +1047,7 @@ private fun QuickIntentTile(
                 )
                 Text(
                     text = spec.subtitleAm,
-                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = NotoSansEthiopicFamily),
+                    style = MaterialTheme.typography.bodySmall.forBilingualText(spec.subtitleAm),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1
                 )

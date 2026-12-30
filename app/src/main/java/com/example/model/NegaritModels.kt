@@ -16,30 +16,96 @@ data class ModelCatalogEntry(
     val downloadUrl: String,
     val sha256Hex: String,
     val isAvailable: Boolean = true,
-    val isComingSoon: Boolean = false
+    val isComingSoon: Boolean = false,
+    val licenseNote: String = "",
+    val hasLiveUrl: Boolean = false
 ) {
     val sizeMb: Double get() = sizeBytes / (1024.0 * 1024.0)
 }
 
 sealed interface DownloadState {
     data object Idle : DownloadState
-    data class Ready(val localPath: String, val sha256Verified: Boolean = true, val latencyMs: Int = 38) : DownloadState
-    data class Paused(val downloadedBytes: Long, val totalBytes: Long) : DownloadState
+    data class Ready(
+        val localPath: String,
+        val sha256Verified: Boolean = true,
+        val latencyMs: Int = 38,
+        val isSimulated: Boolean = false,
+        val sha256Short: String = ""
+    ) : DownloadState
+    data class Paused(
+        val downloadedBytes: Long,
+        val totalBytes: Long,
+        val isSimulated: Boolean = false
+    ) : DownloadState
     data class Downloading(
         val downloadedBytes: Long,
         val totalBytes: Long,
         val speedMbps: Double,
-        val rangeSupported: Boolean
+        val rangeSupported: Boolean,
+        val httpStatus: Int = 206,
+        val isSimulated: Boolean = false
     ) : DownloadState
-    data class Verifying(val totalBytes: Long) : DownloadState
-    data class Failed(val message: String, val downloadedBytes: Long) : DownloadState
+    data class Verifying(val totalBytes: Long, val isSimulated: Boolean = false) : DownloadState
+    data class Failed(
+        val message: String,
+        val downloadedBytes: Long,
+        val isSimulated: Boolean = false
+    ) : DownloadState
 }
 
 enum class CommandStatus(val label: String) {
     EXECUTED("Executed"),
     PENDING("Pending"),
-    ABORTED("Aborted")
+    ABORTED("Aborted"),
+    BLOCKED("Blocked")
 }
+
+enum class AudioCaptureMode(val label: String) {
+    SIMULATED("Simulated"),
+    LIVE_AUDIO("Live Audio")
+}
+
+sealed interface VoicePipelineState {
+    val label: String
+    val isActive: Boolean get() = false
+
+    data object Idle : VoicePipelineState {
+        override val label: String = "Idle"
+    }
+    data object Recording : VoicePipelineState {
+        override val label: String = "Recording"
+        override val isActive: Boolean = true
+    }
+    data object Transcribing : VoicePipelineState {
+        override val label: String = "Transcribing"
+        override val isActive: Boolean = true
+    }
+    data object Planning : VoicePipelineState {
+        override val label: String = "Planning"
+        override val isActive: Boolean = true
+    }
+    data object AwaitingConfirm : VoicePipelineState {
+        override val label: String = "Awaiting Confirm"
+        override val isActive: Boolean = true
+    }
+    data object Executing : VoicePipelineState {
+        override val label: String = "Executing"
+        override val isActive: Boolean = true
+    }
+    data class Done(val summary: String = "Done") : VoicePipelineState {
+        override val label: String = "Done"
+    }
+    data class Error(val message: String) : VoicePipelineState {
+        override val label: String = "Error"
+    }
+}
+
+@Immutable
+data class OfflineNoteRecord(
+    val id: Long = 0,
+    val content: String,
+    val timestampMillis: Long = System.currentTimeMillis()
+)
 
 @Immutable
 data class VoiceCommandRecord(
@@ -52,6 +118,7 @@ data class VoiceCommandRecord(
     val tierUsed: Int = 1,
     val latencyMs: Int = 12,
     val safetyGateTriggered: Boolean = false,
+    val auditSource: String = "VOICE_HUB",
     val timestampMillis: Long = System.currentTimeMillis()
 )
 
@@ -185,13 +252,14 @@ data class UserPreferences(
     val voiceConfirmationEnabled: Boolean = true,
     val alwaysAskEnabled: Boolean = true,
     val blockBankingAppsEnabled: Boolean = true,
+    val directCallEnabled: Boolean = false,
     val wifiOnlyDownload: Boolean = true,
     val accessibilityMode: AccessibilityMode = AccessibilityMode.STANDARD_INTENTS
 )
 
 /**
- * Fail-closed safety policy for Ethiopian financial apps, USSD payment codes, and auth screens.
- * Any action touching a sensitive package requires explicit physical tap confirmation.
+ * Fail-closed safety policy for Ethiopian financial apps, USSD payment codes, OTP/password terms, and auth screens.
+ * Any action touching a sensitive package or keyword blocks automated execution and requires explicit manual user approval.
  */
 object SafetyPolicy {
     val BLOCKED_PACKAGES: Set<String> = setOf(
@@ -205,9 +273,13 @@ object SafetyPolicy {
         "com.android.phone"                 // Raw USSD execution surfaces
     )
 
-    private val BANKING_KEYWORDS = listOf(
-        "ቴሌብር", "telebirr", "cbe", "ባንክ", "bank", "birr", "ብር", "mpesa", "amole", "awash", "*804#", "*127#", "*889#"
+    private val BANKING_AND_SECRET_KEYWORDS = listOf(
+        "ቴሌብር", "telebirr", "cbe", "ባንክ", "bank", "birr", "ብር", "mpesa", "amole", "awash",
+        "password", "passcode", "pin", "otp", "cvv", "secret", "የይለፍ ቃል", "የይለፍ", "ፒን", "ኮድ",
+        "ussd", "*804#", "*127#", "*889#", "*999#", "*847#"
     )
+
+    private val USSD_PATTERN = Regex("""\*\d{2,4}(?:\*[\d#]+)*#""")
 
     fun isSensitivePackage(packageName: String?): Boolean {
         if (packageName.isNullOrBlank()) return false
@@ -216,26 +288,36 @@ object SafetyPolicy {
 
     fun isSensitiveTranscript(transcript: String): Boolean {
         val lower = transcript.lowercase()
-        return BANKING_KEYWORDS.any { lower.contains(it) }
+        return USSD_PATTERN.containsMatchIn(lower) ||
+            BANKING_AND_SECRET_KEYWORDS.any { lower.contains(it) }
     }
 
     fun requiresPhysicalConfirmation(
         plan: ActionPlan,
         preferences: UserPreferences
     ): Boolean {
-        // Fail-closed: banking/USSD always requires physical confirmation when policy is active.
-        if (plan.safetyGateTriggered || isSensitivePackage(plan.targetPackage)) {
+        // Fail-closed: banking/USSD/secrets always require physical confirmation.
+        if (plan.safetyGateTriggered || isSensitivePackage(plan.targetPackage) || isSensitiveTranscript(plan.transcript)) {
             return true
         }
         return if (preferences.alwaysAskEnabled) {
             plan.requiresConfirmation
         } else {
-            plan is ActionPlan.LaunchAppIntent && isSensitivePackage(plan.packageName)
+            false
         }
     }
 
     fun isHardBlocked(plan: ActionPlan, preferences: UserPreferences): Boolean {
         return preferences.blockBankingAppsEnabled &&
-            (plan.safetyGateTriggered || isSensitivePackage(plan.targetPackage))
+            (plan.safetyGateTriggered || isSensitivePackage(plan.targetPackage) || isSensitiveTranscript(plan.transcript))
+    }
+
+    fun canProceedWithManualLaunch(
+        plan: ActionPlan,
+        preferences: UserPreferences,
+        userApprovedManualLaunch: Boolean
+    ): Boolean {
+        if (!isHardBlocked(plan, preferences)) return true
+        return userApprovedManualLaunch && plan is ActionPlan.LaunchAppIntent
     }
 }

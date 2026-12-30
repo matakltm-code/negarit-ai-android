@@ -10,8 +10,10 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.model.CommandStatus
+import com.example.model.OfflineNoteRecord
 import com.example.model.VoiceCommandRecord
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -30,6 +32,7 @@ data class VoiceCommandEntity(
     val tierUsed: Int,
     val latencyMs: Int,
     val safetyGateTriggered: Boolean,
+    val auditSource: String = "VOICE_HUB",
     val timestampMillis: Long
 )
 
@@ -48,11 +51,18 @@ interface VoiceCommandDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(entity: VoiceCommandEntity): Long
 
-    @Query("UPDATE voice_commands SET transcriptAmharic = :transcript, status = :status, englishSummary = :summary, timestampMillis = :timestamp WHERE id = :id")
-    suspend fun updateCommand(id: Long, transcript: String, summary: String, status: String, timestamp: Long)
+    @Query("UPDATE voice_commands SET transcriptAmharic = :transcript, status = :status, englishSummary = :summary, auditSource = :auditSource, timestampMillis = :timestamp WHERE id = :id")
+    suspend fun updateCommand(
+        id: Long,
+        transcript: String,
+        summary: String,
+        status: String,
+        auditSource: String,
+        timestamp: Long
+    )
 
-    @Query("UPDATE voice_commands SET status = :status, timestampMillis = :timestamp WHERE id = :id")
-    suspend fun updateStatus(id: Long, status: String, timestamp: Long)
+    @Query("UPDATE voice_commands SET status = :status, auditSource = :auditSource, timestampMillis = :timestamp WHERE id = :id")
+    suspend fun updateStatus(id: Long, status: String, auditSource: String, timestamp: Long)
 
     @Query("DELETE FROM voice_commands")
     suspend fun clearAll()
@@ -69,13 +79,19 @@ interface LocalNoteDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(note: LocalNoteEntity): Long
 
+    @Query("UPDATE local_notes SET content = :content, timestampMillis = :timestamp WHERE id = :id")
+    suspend fun update(id: Long, content: String, timestamp: Long)
+
+    @Query("DELETE FROM local_notes WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
     @Query("DELETE FROM local_notes")
     suspend fun clearAll()
 }
 
 @Database(
     entities = [VoiceCommandEntity::class, LocalNoteEntity::class],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class NegaritDatabase : RoomDatabase() {
@@ -85,6 +101,14 @@ abstract class NegaritDatabase : RoomDatabase() {
     companion object {
         @Volatile
         private var INSTANCE: NegaritDatabase? = null
+
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE voice_commands ADD COLUMN auditSource TEXT NOT NULL DEFAULT 'VOICE_HUB'"
+                )
+            }
+        }
 
         fun getInstance(context: Context): NegaritDatabase {
             return INSTANCE ?: synchronized(this) {
@@ -99,11 +123,15 @@ abstract class NegaritDatabase : RoomDatabase() {
                 NegaritDatabase::class.java,
                 "negarit_offline.db"
             )
+                .addMigrations(MIGRATION_1_2)
                 .addCallback(object : Callback() {
                     override fun onCreate(sqliteDb: SupportSQLiteDatabase) {
                         super.onCreate(sqliteDb)
                         CoroutineScope(Dispatchers.IO).launch {
-                            dbRef[0]?.let { seedInitialHistory(it.voiceCommandDao()) }
+                            dbRef[0]?.let {
+                                seedInitialHistory(it.voiceCommandDao())
+                                seedInitialNotes(it.localNoteDao())
+                            }
                         }
                     }
                 })
@@ -125,6 +153,7 @@ abstract class NegaritDatabase : RoomDatabase() {
                     tierUsed = 1,
                     latencyMs = 12,
                     safetyGateTriggered = false,
+                    auditSource = "VOICE_HUB",
                     timestampMillis = now - 35 * 60_000L
                 ),
                 VoiceCommandEntity(
@@ -136,6 +165,7 @@ abstract class NegaritDatabase : RoomDatabase() {
                     tierUsed = 1,
                     latencyMs = 14,
                     safetyGateTriggered = false,
+                    auditSource = "QUICK_INTENT",
                     timestampMillis = now - 95 * 60_000L
                 ),
                 VoiceCommandEntity(
@@ -143,25 +173,36 @@ abstract class NegaritDatabase : RoomDatabase() {
                     englishSummary = "Open Telebirr • Blocked by Safety Gate",
                     intentType = "LAUNCH_APP",
                     targetLabel = "cn.tydic.ethiopay",
-                    status = CommandStatus.ABORTED.name,
+                    status = CommandStatus.BLOCKED.name,
                     tierUsed = 1,
                     latencyMs = 11,
                     safetyGateTriggered = true,
+                    auditSource = "SAFETY_GATE",
                     timestampMillis = now - 16 * 3_600_000L
                 ),
                 VoiceCommandEntity(
                     transcriptAmharic = "ማንቂያ ሰዓት 12፡30 አድርግ",
-                    englishSummary = "Set Alarm for 6:30 AM",
+                    englishSummary = "Set Alarm for 6:30 AM (12:30 LT)",
                     intentType = "SET_ALARM",
                     targetLabel = "6:30 AM (12:30 LT)",
                     status = CommandStatus.EXECUTED.name,
                     tierUsed = 1,
                     latencyMs = 10,
                     safetyGateTriggered = false,
+                    auditSource = "VOICE_HUB",
                     timestampMillis = now - 22 * 3_600_000L
                 )
             )
             seeds.forEach { dao.insert(it) }
+        }
+
+        private suspend fun seedInitialNotes(noteDao: LocalNoteDao) {
+            noteDao.insert(
+                LocalNoteEntity(
+                    content = "ስብሰባ አለኝ — ነገ 3፡00 ጠዋት (9:00 AM)",
+                    timestampMillis = System.currentTimeMillis() - 4 * 3_600_000L
+                )
+            )
         }
     }
 }
@@ -182,12 +223,15 @@ class HistoryRepository(
                 tierUsed = entity.tierUsed,
                 latencyMs = entity.latencyMs,
                 safetyGateTriggered = entity.safetyGateTriggered,
+                auditSource = entity.auditSource,
                 timestampMillis = entity.timestampMillis
             )
         }
     }
 
-    val notes: Flow<List<LocalNoteEntity>> = noteDao.observeNotes()
+    val notes: Flow<List<OfflineNoteRecord>> = noteDao.observeNotes().map { list ->
+        list.map { OfflineNoteRecord(id = it.id, content = it.content, timestampMillis = it.timestampMillis) }
+    }
 
     suspend fun logCommand(record: VoiceCommandRecord): Long {
         return commandDao.insert(
@@ -200,27 +244,43 @@ class HistoryRepository(
                 tierUsed = record.tierUsed,
                 latencyMs = record.latencyMs,
                 safetyGateTriggered = record.safetyGateTriggered,
+                auditSource = record.auditSource,
                 timestampMillis = record.timestampMillis
             )
         )
     }
 
-    suspend fun updateAndRerun(id: Long, newTranscript: String, newSummary: String, newStatus: CommandStatus) {
+    suspend fun updateAndRerun(
+        id: Long,
+        newTranscript: String,
+        newSummary: String,
+        newStatus: CommandStatus,
+        auditSource: String = "HISTORY_EDIT"
+    ) {
         commandDao.updateCommand(
             id = id,
             transcript = newTranscript,
             summary = newSummary,
             status = newStatus.name,
+            auditSource = auditSource,
             timestamp = System.currentTimeMillis()
         )
     }
 
-    suspend fun updateStatus(id: Long, status: CommandStatus) {
-        commandDao.updateStatus(id, status.name, System.currentTimeMillis())
+    suspend fun updateStatus(id: Long, status: CommandStatus, auditSource: String = "HISTORY_RETRY") {
+        commandDao.updateStatus(id, status.name, auditSource, System.currentTimeMillis())
     }
 
-    suspend fun saveOfflineNote(text: String) {
-        noteDao.insert(LocalNoteEntity(content = text))
+    suspend fun saveOfflineNote(text: String): Long {
+        return noteDao.insert(LocalNoteEntity(content = text.trim()))
+    }
+
+    suspend fun updateOfflineNote(id: Long, newContent: String) {
+        noteDao.update(id = id, content = newContent.trim(), timestamp = System.currentTimeMillis())
+    }
+
+    suspend fun deleteOfflineNote(id: Long) {
+        noteDao.deleteById(id)
     }
 
     suspend fun clearAll() {

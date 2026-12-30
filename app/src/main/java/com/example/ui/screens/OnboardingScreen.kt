@@ -63,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.model.AccessibilityMode
 import com.example.ui.components.OfflineStatusBadge
+import com.example.ui.components.RestrictedSettingsHelperCard
 import com.example.ui.components.StatusPill
 import com.example.ui.components.TonalCard
 import com.example.ui.theme.MonoSmallStyle
@@ -339,15 +340,19 @@ fun OnboardingScreen(
 
                     Text(
                         text = if (accessibilityMode == AccessibilityMode.STANDARD_INTENTS) {
-                            "Google Play compliant mode: uses standard Android intents for Dialer, SMS, Alarms & Torch without Accessibility privileges."
+                            "Recommended default: uses standard Android intents for Dialer, SMS, Alarms & Torch without Accessibility privileges."
                         } else {
-                            "Requires manual \"Allow restricted settings\" in Android App Info. Enables cross-app tap automation."
+                            "Optional sideload mode: requires manual \"Allow restricted settings\" in Android App Info for cross-app tap automation."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
+
+            RestrictedSettingsHelperCard(
+                highlighted = accessibilityMode == AccessibilityMode.ADVANCED_SCREEN_CONTROL
+            )
 
             Spacer(modifier = Modifier.height(4.dp))
 

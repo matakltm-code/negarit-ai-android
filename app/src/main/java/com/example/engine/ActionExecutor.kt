@@ -1,24 +1,33 @@
 package com.example.engine
 
+import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.hardware.camera2.CameraAccessException
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.net.Uri
 import android.provider.AlarmClock
 import android.speech.tts.TextToSpeech
+import androidx.core.content.ContextCompat
 import com.example.model.ActionPlan
+import com.example.model.UserPreferences
 import java.util.Locale
 
 data class ExecutionOutcome(
     val success: Boolean,
     val message: String,
-    val usedFallbackBanner: Boolean = false
+    val isError: Boolean = false,
+    val usedFallbackBanner: Boolean = false,
+    val actionTag: String = "INTENT"
 )
 
 /**
  * Executes safe Android standard Intents without requiring Accessibility privileges.
- * Also manages local TextToSpeech feedback for offline confirmation prompts.
+ * - Uses Intent.ACTION_DIAL by default; ACTION_CALL only when explicitly enabled AND CALL_PHONE granted.
+ * - Handles ActivityNotFoundException & CameraAccessException with bilingual Amharic/English feedback.
  */
 class ActionExecutor(private val context: Context) {
 
@@ -40,20 +49,27 @@ class ActionExecutor(private val context: Context) {
         }
     }
 
-    fun execute(plan: ActionPlan): ExecutionOutcome {
+    fun hasCallPhonePermission(): Boolean {
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.CALL_PHONE
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    fun execute(
+        plan: ActionPlan,
+        preferences: UserPreferences = UserPreferences()
+    ): ExecutionOutcome {
         return when (plan) {
-            is ActionPlan.DialIntent -> launchIntent(
-                intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${plan.phoneNumber}")),
-                successMessage = "Confirmed & Launched: ${plan.englishSummary}",
-                fallbackMessage = "Prepared Dialer: ${plan.contactName} (${plan.phoneNumber})"
-            )
+            is ActionPlan.DialIntent -> executeDial(plan, preferences)
 
             is ActionPlan.SmsDraftIntent -> launchIntent(
-                intent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:${plan.phoneNumber}")).apply {
+                intent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:${Uri.encode(plan.phoneNumber)}")).apply {
                     putExtra("sms_body", plan.body)
                 },
-                successMessage = "Confirmed & Launched: ${plan.englishSummary}",
-                fallbackMessage = "Drafted SMS to ${plan.contactName}: ${plan.body}"
+                successMessage = "መልዕክት ተከፍቷል / Opened SMS draft to ${plan.contactName}",
+                notFoundMessage = "የSMS መተግበሪያ አልተገኘም / No SMS app installed for ${plan.phoneNumber}",
+                actionTag = "ACTION_SENDTO"
             )
 
             is ActionPlan.LaunchAppIntent -> {
@@ -61,14 +77,17 @@ class ActionExecutor(private val context: Context) {
                 if (launch != null) {
                     launchIntent(
                         intent = launch,
-                        successMessage = "Opened ${plan.appName}",
-                        fallbackMessage = "Ready to open ${plan.appName} (${plan.packageName})"
+                        successMessage = "ተከፍቷል / Opened ${plan.appName}",
+                        notFoundMessage = "${plan.appName} ማስጀመር አልተቻለም / Unable to launch ${plan.packageName}",
+                        actionTag = "LAUNCH_APP"
                     )
                 } else {
                     ExecutionOutcome(
-                        success = true,
-                        message = "Confirmed: ${plan.appName} not installed in preview (${plan.packageName})",
-                        usedFallbackBanner = true
+                        success = false,
+                        isError = true,
+                        usedFallbackBanner = true,
+                        message = "${plan.appName} አልተጫነም / Not installed (${plan.packageName})",
+                        actionTag = "APP_MISSING"
                     )
                 }
             }
@@ -80,15 +99,53 @@ class ActionExecutor(private val context: Context) {
                     putExtra(AlarmClock.EXTRA_MESSAGE, "Negarit Alarm (${plan.displayLabel})")
                     putExtra(AlarmClock.EXTRA_SKIP_UI, false)
                 },
-                successMessage = "Executed locally: ${plan.englishSummary}",
-                fallbackMessage = "Alarm queued locally for ${plan.displayLabel}"
+                successMessage = "ማንቂያ ተዘጋጅቷል / Alarm set for ${plan.displayLabel}",
+                notFoundMessage = "የሰዓት መተግበሪያ አልተገኘም / No Clock app found for ${plan.displayLabel}",
+                actionTag = "ACTION_SET_ALARM"
             )
 
             is ActionPlan.TorchToggle -> toggleFlashlight(plan.turnOn)
 
             is ActionPlan.SaveNote -> ExecutionOutcome(
                 success = true,
-                message = "Saved locally: ${plan.noteText}"
+                message = "በስልክ ላይ ተቀምጧል / Saved note locally: ${plan.noteText}",
+                actionTag = "ROOM_NOTE"
+            )
+        }
+    }
+
+    private fun executeDial(plan: ActionPlan.DialIntent, preferences: UserPreferences): ExecutionOutcome {
+        val useDirectCall = preferences.directCallEnabled && hasCallPhonePermission()
+        val action = if (useDirectCall) Intent.ACTION_CALL else Intent.ACTION_DIAL
+        val tag = if (useDirectCall) "ACTION_CALL" else "ACTION_DIAL"
+        return try {
+            val intent = Intent(action, Uri.parse("tel:${plan.phoneNumber}")).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            ExecutionOutcome(
+                success = true,
+                message = if (useDirectCall) {
+                    "በቀጥታ እየደወለ ነው / Calling ${plan.contactName}..."
+                } else {
+                    "መደወያ ተከፍቷል / Opened Dialer: ${plan.contactName} (${plan.phoneNumber})"
+                },
+                actionTag = tag
+            )
+        } catch (_: ActivityNotFoundException) {
+            ExecutionOutcome(
+                success = false,
+                isError = true,
+                message = "የስልክ መተግበሪያ አልተገኘም / No dialer app available",
+                actionTag = tag
+            )
+        } catch (_: SecurityException) {
+            // Safely fall back to ACTION_DIAL if direct call permission was revoked
+            launchIntent(
+                intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${plan.phoneNumber}")),
+                successMessage = "መደወያ ተከፍቷል / Fallback Dialer: ${plan.contactName}",
+                notFoundMessage = "የስልክ መተግበሪያ አልተገኘም / No dialer app available",
+                actionTag = "ACTION_DIAL_FALLBACK"
             )
         }
     }
@@ -96,42 +153,96 @@ class ActionExecutor(private val context: Context) {
     private fun toggleFlashlight(turnOn: Boolean): ExecutionOutcome {
         return try {
             val cameraManager = context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
-            val cameraId = cameraManager?.cameraIdList?.firstOrNull { id ->
+                ?: return ExecutionOutcome(
+                    success = false,
+                    isError = true,
+                    message = "የካሜራ አገልግሎት የለም / Camera service unavailable",
+                    actionTag = "TORCH_UNAVAILABLE"
+                )
+            val cameraId = cameraManager.cameraIdList.firstOrNull { id ->
                 cameraManager.getCameraCharacteristics(id)
                     .get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
             }
-            if (cameraManager != null && cameraId != null) {
+            if (cameraId != null) {
                 cameraManager.setTorchMode(cameraId, turnOn)
-                torchEnabled = turnOn
-                ExecutionOutcome(true, "Executed locally: Flashlight ${if (turnOn) "ON" else "OFF"}")
-            } else {
                 torchEnabled = turnOn
                 ExecutionOutcome(
                     success = true,
-                    message = "Flashlight ${if (turnOn) "ON" else "OFF"} (simulated — no torch hardware)",
-                    usedFallbackBanner = true
+                    message = if (turnOn) "ፍላሽ በርቷል / Flashlight ON" else "ፍላሽ ጠፍቷል / Flashlight OFF",
+                    actionTag = "CAMERA_TORCH"
+                )
+            } else {
+                ExecutionOutcome(
+                    success = false,
+                    isError = true,
+                    usedFallbackBanner = true,
+                    message = "ፍላሽ አልተገኘም / No flashlight hardware detected on this device",
+                    actionTag = "NO_TORCH_HW"
                 )
             }
+        } catch (e: CameraAccessException) {
+            ExecutionOutcome(
+                success = false,
+                isError = true,
+                message = "ፍላሽ መክፈት አልተቻለም / Camera busy or unavailable (${e.reason})",
+                actionTag = "TORCH_ERROR"
+            )
+        } catch (e: SecurityException) {
+            ExecutionOutcome(
+                success = false,
+                isError = true,
+                message = "ፍላሽ ፈቃድ የለም / Flashlight permission denied",
+                actionTag = "TORCH_DENIED"
+            )
         } catch (_: Exception) {
             ExecutionOutcome(
-                success = true,
-                message = "Flashlight ${if (turnOn) "ON" else "OFF"} (preview mode)",
-                usedFallbackBanner = true
+                success = false,
+                isError = true,
+                message = "ፍላሽ አልተሳካም / Flashlight toggle failed",
+                actionTag = "TORCH_ERROR"
             )
         }
+    }
+
+    fun shareNote(content: String): ExecutionOutcome {
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, content)
+        }
+        val chooser = Intent.createChooser(shareIntent, "Share offline note")
+        return launchIntent(
+            intent = chooser,
+            successMessage = "ማስታወሻ ተጋርቷል / Share sheet opened",
+            notFoundMessage = "ማጋሪያ መተግበሪያ አልተገኘም / No app available to share note",
+            actionTag = "SHARE_NOTE"
+        )
     }
 
     private fun launchIntent(
         intent: Intent,
         successMessage: String,
-        fallbackMessage: String
+        notFoundMessage: String,
+        actionTag: String
     ): ExecutionOutcome {
         return try {
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             context.startActivity(intent)
-            ExecutionOutcome(true, successMessage)
-        } catch (_: Exception) {
-            ExecutionOutcome(true, fallbackMessage, usedFallbackBanner = true)
+            ExecutionOutcome(success = true, message = successMessage, actionTag = actionTag)
+        } catch (_: ActivityNotFoundException) {
+            ExecutionOutcome(
+                success = false,
+                isError = true,
+                usedFallbackBanner = true,
+                message = notFoundMessage,
+                actionTag = actionTag
+            )
+        } catch (_: SecurityException) {
+            ExecutionOutcome(
+                success = false,
+                isError = true,
+                message = "ፈቃድ ተከልክሏል / Permission denied for $actionTag",
+                actionTag = actionTag
+            )
         }
     }
 

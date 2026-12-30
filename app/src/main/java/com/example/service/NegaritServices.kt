@@ -1,5 +1,6 @@
 package com.example.service
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -7,16 +8,22 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * Play-policy compliant microphone ForegroundService with explicit user kill-switch notification.
- * Started only upon explicit user action and stopped immediately via ACTION_STOP.
+ * Started only upon explicit user action (when RECORD_AUDIO is granted) and stopped immediately via ACTION_STOP.
  */
 class NegaritVoiceService : Service() {
 
@@ -29,14 +36,46 @@ class NegaritVoiceService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
+            stopServiceInternal()
+            return START_NOT_STICKY
+        }
+
+        val hasMic = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasMic) {
+            stopServiceInternal()
             return START_NOT_STICKY
         }
 
         val notification = buildNotification()
-        startForeground(NOTIFICATION_ID, notification)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+            _isRunning.value = true
+        } catch (_: SecurityException) {
+            stopServiceInternal()
+        }
         return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        _isRunning.value = false
+        super.onDestroy()
+    }
+
+    private fun stopServiceInternal() {
+        _isRunning.value = false
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
     }
 
     private fun createChannel() {
@@ -84,16 +123,28 @@ class NegaritVoiceService : Service() {
         const val NOTIFICATION_ID = 4102
         const val ACTION_STOP = "com.example.service.ACTION_STOP_VOICE"
 
-        fun start(context: Context) {
+        private val _isRunning = MutableStateFlow(false)
+        val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
+
+        fun start(context: Context): Boolean {
+            val hasMic = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!hasMic) return false
             val intent = Intent(context, NegaritVoiceService::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                runCatching { context.startForegroundService(intent) }
-            } else {
-                runCatching { context.startService(intent) }
-            }
+            return runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+                true
+            }.getOrDefault(false)
         }
 
         fun stop(context: Context) {
+            _isRunning.value = false
             val intent = Intent(context, NegaritVoiceService::class.java).setAction(ACTION_STOP)
             runCatching { context.startService(intent) }
         }

@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -38,10 +42,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import com.example.model.AccessibilityMode
 import com.example.model.AppLanguage
 import com.example.model.UserPreferences
+import com.example.ui.components.RestrictedSettingsHelperCard
+import com.example.ui.components.StatusPill
 import com.example.ui.components.TonalCard
 import com.example.ui.theme.MonoSmallStyle
 import com.example.ui.theme.NotoSansEthiopicFamily
@@ -54,15 +63,31 @@ import kotlin.math.roundToInt
 fun SettingsScreen(
     preferences: UserPreferences,
     onSelectLanguage: (AppLanguage) -> Unit,
+    onSelectAccessibilityMode: (AccessibilityMode) -> Unit,
     onVadChanged: (Int) -> Unit,
     onVoiceConfirmChanged: (Boolean) -> Unit,
     onAlwaysAskChanged: (Boolean) -> Unit,
     onBlockBankingChanged: (Boolean) -> Unit,
+    onDirectCallChanged: (Boolean) -> Unit,
     onClearHistory: () -> Unit,
+    onStatusMessage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     var historyClearedFeedback by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+
+    val callPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            onDirectCallChanged(true)
+            onStatusMessage("Direct Call (ACTION_CALL) enabled")
+        } else {
+            onDirectCallChanged(false)
+            onStatusMessage("CALL_PHONE denied — safely using Dialer (ACTION_DIAL)")
+        }
+    }
 
     Box(
         modifier = modifier
@@ -209,14 +234,115 @@ fun SettingsScreen(
                 TonalCard(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
                     Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
                         SettingsToggleRow(
+                            title = "Direct Call (ACTION_CALL)",
+                            subtitle = "Off by default (uses safe ACTION_DIAL). Requires CALL_PHONE permission.",
+                            checked = preferences.directCallEnabled,
+                            testTag = "switch_direct_call",
+                            onCheckedChange = { wantEnable ->
+                                if (!wantEnable) {
+                                    onDirectCallChanged(false)
+                                } else {
+                                    val granted = ContextCompat.checkSelfPermission(
+                                        context,
+                                        Manifest.permission.CALL_PHONE
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                    if (granted) {
+                                        onDirectCallChanged(true)
+                                    } else {
+                                        callPermissionLauncher.launch(Manifest.permission.CALL_PHONE)
+                                    }
+                                }
+                            }
+                        )
+                    }
+                }
+
+                TonalCard(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+                    Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                        SettingsToggleRow(
                             title = "Block Banking Apps from Voice Control",
-                            subtitle = "Telebirr & CBE safety gate (cn.tydic.ethiopay)",
+                            subtitle = "Telebirr, CBE, USSD & password safety gate",
                             checked = preferences.blockBankingAppsEnabled,
                             testTag = "switch_block_banking",
                             onCheckedChange = onBlockBankingChanged
                         )
                     }
                 }
+
+                TonalCard(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "Safety Policy Mode",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Synced with Onboarding selection",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            AccessibilityMode.entries.forEach { mode ->
+                                val selected = preferences.accessibilityMode == mode
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.primaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerHigh
+                                    },
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (selected) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.outlineVariant
+                                        }
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 52.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable { onSelectAccessibilityMode(mode) }
+                                        .testTag("settings_mode_${mode.name.lowercase()}")
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
+                                    ) {
+                                        Text(
+                                            text = if (mode == AccessibilityMode.STANDARD_INTENTS) {
+                                                "Standard Intents\n(Safe)"
+                                            } else {
+                                                "Advanced Screen\nControl"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (selected) {
+                                                MaterialTheme.colorScheme.onPrimaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                RestrictedSettingsHelperCard(
+                    highlighted = preferences.accessibilityMode == AccessibilityMode.ADVANCED_SCREEN_CONTROL,
+                    onOpenSettingsError = onStatusMessage
+                )
 
                 Button(
                     onClick = {
@@ -251,15 +377,41 @@ fun SettingsScreen(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text(
-                        text = "Engine Diagnostics",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.secondary
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Engine Diagnostics",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                        StatusPill(
+                            text = "Simulated Metrics",
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            borderColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)
+                        )
+                    }
+                    DiagnosticRow("TinyASR Engine Status", "Simulated • INT4", MaterialTheme.colorScheme.secondary)
+                    DiagnosticRow("Model RAM Usage", "~40 MB (Simulated)", MaterialTheme.colorScheme.onSurfaceVariant)
+                    DiagnosticRow("NDK 16 KB Alignment", "Simulated • CI Audited", MaterialTheme.colorScheme.secondary)
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 1.dp)
+                    DiagnosticRow(
+                        "Safety Policy Mode",
+                        preferences.accessibilityMode.title,
+                        if (preferences.accessibilityMode == AccessibilityMode.STANDARD_INTENTS) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.tertiary
+                        }
                     )
-                    DiagnosticRow("TinyASR Engine Status", "Active • INT4", MaterialTheme.colorScheme.primary)
-                    DiagnosticRow("Model RAM Usage", "~40 MB", MaterialTheme.colorScheme.onSurface)
-                    DiagnosticRow("NDK 16 KB Page Alignment", "16 KB Aligned • Pass", MaterialTheme.colorScheme.primary)
-                    DiagnosticRow("Safety Policy Mode", preferences.accessibilityMode.title, MaterialTheme.colorScheme.secondary)
+                    Text(
+                        text = "Native JNI/NDK telemetry will replace Simulated values once TinyASR/LiteRT-LM native libraries are linked in Android Studio.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
 

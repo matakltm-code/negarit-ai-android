@@ -159,7 +159,7 @@ fun StatusPill(
             .clip(CircleShape)
             .background(containerColor)
             .border(BorderStroke(1.dp, borderColor), CircleShape)
-            .padding(horizontal = 10.dp, vertical = 5.dp),
+            .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
@@ -175,7 +175,8 @@ fun StatusPill(
             text = text,
             style = MaterialTheme.typography.labelSmall.copy(
                 fontFamily = if (text.any { it in '\u1200'..'\u137F' }) NotoSansEthiopicFamily else RedHatTextFamily,
-                fontSize = 11.sp
+                fontSize = 11.sp,
+                lineHeight = 18.sp
             ),
             color = contentColor,
             maxLines = 1,
@@ -236,7 +237,10 @@ fun NegaritBottomNavBar(
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = tab.label,
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 11.sp,
+                                lineHeight = 16.sp
+                            ),
                             color = content,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis

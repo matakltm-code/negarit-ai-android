@@ -6,9 +6,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
@@ -16,8 +16,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -64,12 +68,21 @@ fun NegaritApp(viewModel: NegaritViewModel) {
     val voiceState by viewModel.voiceState.collectAsStateWithLifecycle()
     val modelState by viewModel.modelState.collectAsStateWithLifecycle()
     val historyRecords by viewModel.commandHistory.collectAsStateWithLifecycle()
+    val offlineNotes by viewModel.offlineNotes.collectAsStateWithLifecycle()
+    val isVoiceServiceRunning by viewModel.isVoiceServiceRunning.collectAsStateWithLifecycle()
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    LaunchedEffect(viewModel) {
+        viewModel.snackbarEvents.collect { message ->
+            snackbarHostState.showSnackbar(message)
+        }
+    }
 
     val isMainShell = currentRoute != Route.ONBOARDING
     val topSubtitle = when (currentRoute) {
         Route.DASHBOARD -> "Negarit Voice Hub"
         Route.MODEL_MANAGER -> "Offline Model Manager"
-        Route.COMMAND_HISTORY -> "Command History"
+        Route.COMMAND_HISTORY -> "Command History & Notes"
         Route.SETTINGS -> "Settings & Localization"
         else -> "Negarit Voice Assistant"
     }
@@ -80,6 +93,7 @@ fun NegaritApp(viewModel: NegaritViewModel) {
             .background(MaterialTheme.colorScheme.background),
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
             if (isMainShell) {
                 NegaritTopHeader(subtitle = topSubtitle)
@@ -133,12 +147,16 @@ fun NegaritApp(viewModel: NegaritViewModel) {
                     VoiceHubScreen(
                         uiState = voiceState,
                         preferences = preferences,
+                        isVoiceServiceRunning = isVoiceServiceRunning,
                         onMicOrbClick = viewModel::startVoiceCapture,
+                        onKillPipeline = viewModel::killVoicePipeline,
                         onQuickIntent = viewModel::triggerQuickIntent,
-                        onConfirmAction = viewModel::confirmPendingAction,
+                        onConfirmAction = { viewModel.confirmPendingAction(allowManualLaunch = false) },
+                        onManualLaunchAction = { viewModel.confirmPendingAction(allowManualLaunch = true) },
                         onCancelAction = viewModel::cancelPendingAction,
                         onDismissBanner = viewModel::dismissExecutionBanner,
-                        onToggleOverlayPreview = viewModel::toggleFloatingOverlayPreview
+                        onToggleOverlayPreview = viewModel::toggleFloatingOverlayPreview,
+                        onHideOverlayPreview = viewModel::hideFloatingOverlayPreview
                     )
                 }
 
@@ -147,9 +165,15 @@ fun NegaritApp(viewModel: NegaritViewModel) {
                         uiState = modelState,
                         wifiOnly = preferences.wifiOnlyDownload,
                         onToggleWifiOnly = viewModel::setWifiOnlyDownload,
+                        onToggleSimulatedDemo = viewModel::setSimulatedDemoMode,
                         onRunAsrTest = viewModel::runAsrSelfTest,
-                        onToggleSlmDownload = viewModel::toggleSlmDownload,
+                        onToggleModelDownload = viewModel::toggleModelDownload,
+                        onDeleteModel = viewModel::deleteModel,
+                        onReverifyModel = viewModel::reverifyModel,
+                        onSaveCustomUrl = viewModel::updateCustomModelUrl,
+                        onDismissFeedback = viewModel::dismissModelFeedback,
                         onPlaygroundInputChange = viewModel::updatePlaygroundInput,
+                        onApplyPlaygroundSample = viewModel::applyPlaygroundSample,
                         onRunPlayground = viewModel::runIntentPlayground
                     )
                 }
@@ -157,8 +181,14 @@ fun NegaritApp(viewModel: NegaritViewModel) {
                 composable(Route.COMMAND_HISTORY) {
                     CommandHistoryScreen(
                         records = historyRecords,
+                        notes = offlineNotes,
                         onEditAndRerun = viewModel::editAndRerunCommand,
-                        onRetryCommand = viewModel::retryHistoryCommand
+                        onRetryCommand = viewModel::retryHistoryCommand,
+                        onAddNote = viewModel::addOfflineNote,
+                        onUpdateNote = viewModel::updateOfflineNote,
+                        onDeleteNote = viewModel::deleteOfflineNote,
+                        onShareNote = viewModel::shareOfflineNote,
+                        onCopiedNote = { viewModel.emitSnackbar("ተቀድቷል / Note copied to clipboard") }
                     )
                 }
 
@@ -166,14 +196,18 @@ fun NegaritApp(viewModel: NegaritViewModel) {
                     SettingsScreen(
                         preferences = preferences,
                         onSelectLanguage = viewModel::setLanguage,
+                        onSelectAccessibilityMode = viewModel::setAccessibilityMode,
                         onVadChanged = viewModel::setVadSensitivityDb,
                         onVoiceConfirmChanged = viewModel::setVoiceConfirmationEnabled,
                         onAlwaysAskChanged = viewModel::setAlwaysAskEnabled,
                         onBlockBankingChanged = viewModel::setBlockBankingAppsEnabled,
-                        onClearHistory = viewModel::clearLocalHistory
+                        onDirectCallChanged = viewModel::setDirectCallEnabled,
+                        onClearHistory = viewModel::clearLocalHistory,
+                        onStatusMessage = viewModel::emitSnackbar
                     )
                 }
             }
         }
     }
 }
+
