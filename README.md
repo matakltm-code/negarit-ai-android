@@ -54,13 +54,13 @@ This repository includes two GitHub Actions workflows under `.github/workflows/`
 
 | Aspect | `ci-checks.yml` (CI Checks & Build) | `release.yml` (Versioned Release Pipeline) |
 | --- | --- | --- |
-| **Triggers** | Pull requests to `main`, pushes to `main`, manual dispatch | SemVer tag pushes (`v*.*.*`) and manual `workflow_dispatch` |
-| **Stage 1 (Parallel)** | `unit-and-lint`, `secret-and-hygiene`, `native-16kb-audit` | Reuses Stage 1 checks from `ci-checks.yml` |
-| **Stage 2 / Output** | Uploads **CI Artifacts** (`negarit-ai-debug.apk`, optional signed release APK/AAB, `SHA256SUMS.txt`) for 30 days **and** on `main` pushes updates the rolling **`latest`** GitHub Release so newest APKs appear directly in the Releases tab | Publishes a permanent versioned **GitHub Release** (`v*.*.*`) with auto-generated git changelog notes, `SHA256SUMS.txt`, debug APK, release APK, and release AAB |
+| **Triggers** | Pull requests & pushes to `main` (ignores `docs/**`, `README.md`, `**/*.md`), manual dispatch | SemVer tag pushes (`v*.*.*`) and manual `workflow_dispatch` |
+| **Stage 1 (~10s)** | `fast-checks` (secrets, keystores, template hygiene, native `.so` detection); PRs run `pr-checks` in parallel | `preflight` (fail-fast signing check, SemVer validation, `versionCode`, release title, secret/hygiene scan) |
+| **Stage 2 (Single Gradle Pass)** | `build-and-publish` (`main` / manual): runs tests, lint, debug APK, optional signed release APK/AAB, 16 KB audit, `SHA256SUMS.txt`, and updates the rolling **`latest`** GitHub Release (`Negarit AI v<ver>-dev.<run> · <date> (<sha>)`) from the **same VM** | `build-and-release`: stamps `versionCode`/`versionName`, runs tests, lint, debug APK, release APK/AAB, 16 KB audit, `SHA256SUMS.txt`, categorized changelog (`Features`, `Fixes`, `CI & Docs`, `Other`), and publishes the versioned **GitHub Release** (`Negarit AI vX.Y.Z — <headline> (Build <code>)` or `[Stable/Alpha/Beta/RC]`) |
 | **Missing Signing Secrets** | Skips release signing gracefully; debug APK still builds and publishes to `latest` | **Fails hard** on tag pushes (never fakes a signed release). Manual test runs may explicitly opt into `allow_unsigned: true`, publishing clearly labeled `-unsigned` artifacts |
-| **Permissions** | `contents: read` (CI/build), `contents: write` (`publish-latest-release` only) | `contents: write` on publish job only |
+| **Permissions** | `contents: read` (scan/PR), `contents: write` (`build-and-publish` only) | `contents: read` (preflight), `contents: write` (`build-and-release` only) |
 
-Both workflows use the runner's **preinstalled Android SDK** (`ANDROID_HOME`) with `yes | sdkmanager --licenses || true` and `actions/setup-java@v5` (Temurin JDK 21) so builds run reliably on `ubuntu-26.04` without legacy `tools` package or `cmdline-tools` downgrade issues.
+Both workflows use the runner's **preinstalled Android SDK** (`ANDROID_HOME`) with `yes | sdkmanager --licenses || true`, `--build-cache --configuration-cache`, and `actions/setup-java@v5` (Temurin JDK 21) so builds run reliably on `ubuntu-26.04` without legacy `tools` package or `cmdline-tools` downgrade issues.
 
 ### Creating a Versioned Release
 
@@ -69,11 +69,12 @@ Both workflows use the runner's **preinstalled Android SDK** (`ANDROID_HOME`) wi
 git tag -a v0.1.0 -m "Release v0.1.0"
 git push origin v0.1.0
 ```
-Pre-release tags containing `-alpha`, `-beta`, or `-rc` (e.g., `v0.1.0-beta.1`, `v0.2.0-rc.1`) are automatically marked as **Pre-release** on GitHub.
+Pre-release tags containing `-alpha`, `-beta`, or `-rc` (e.g., `v0.1.0-beta.1`, `v0.2.0-rc.1`) are automatically marked as **Pre-release** on GitHub and labeled `[Alpha]`, `[Beta]`, or `[RC]`.
 
 **Option B — Manual Dispatch:**
 Open **Actions → Versioned Release Pipeline → Run workflow** and configure:
 - `version_tag` (e.g. `v0.1.0` or `v0.1.0-beta.1`)
+- `release_title` (optional short headline, e.g. `Bilingual UI & Model Manager`)
 - `prerelease` (`true`/`false`)
 - `draft` (`true`/`false`)
 - `allow_unsigned` (`true` only for manual test runs without signing secrets)

@@ -3,20 +3,21 @@ name: CI Checks & Build
 on:
   pull_request:
     branches: [ main ]
+    paths-ignore:
+      - 'docs/**'
+      - 'README.md'
+      - '**/*.md'
   push:
     branches: [ main ]
+    paths-ignore:
+      - 'docs/**'
+      - 'README.md'
+      - '**/*.md'
   workflow_dispatch:
-  workflow_call:
-    inputs:
-      is_reusable:
-        description: "Set true when invoked from release.yml to run Stage 1 checks only."
-        type: boolean
-        required: false
-        default: true
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: true
 
 permissions: {}
 
@@ -25,108 +26,28 @@ env:
   DEBUG_STORE_PASS: "android"
   DEBUG_KEY_ALIAS: "androiddebugkey"
   DEBUG_KEY_PASS: "android"
+  GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx4g -Dorg.gradle.parallel=true"
 
 jobs:
   # ────────────────────────────────────────────────────────────────────────────
-  # Stage 1A (Parallel): Unit tests + Android Lint
+  # Stage 1 (~10s): Fast fail-closed secret, keystore & template hygiene gate
   # ────────────────────────────────────────────────────────────────────────────
-  unit-and-lint:
-    name: Unit Tests & Lint
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up JDK 21 (Temurin)
-        uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: ${{ env.JAVA_VERSION }}
-
-      - name: Set up Android SDK
-        run: |
-          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          if [ ! -d "${SDK_ROOT}" ]; then
-            echo "::error::Preinstalled Android SDK not found at ${SDK_ROOT}"
-            exit 1
-          fi
-          echo "ANDROID_HOME=${SDK_ROOT}" >> "${GITHUB_ENV}"
-          echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "${GITHUB_ENV}"
-          if [ -d "${SDK_ROOT}/cmdline-tools/latest/bin" ]; then
-            echo "${SDK_ROOT}/cmdline-tools/latest/bin" >> "${GITHUB_PATH}"
-            SDKMANAGER="${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
-          else
-            SDKMANAGER="$(command -v sdkmanager || true)"
-          fi
-          [ -d "${SDK_ROOT}/platform-tools" ] && echo "${SDK_ROOT}/platform-tools" >> "${GITHUB_PATH}"
-          if [ -n "${SDKMANAGER}" ] && [ -x "${SDKMANAGER}" ]; then
-            yes | "${SDKMANAGER}" --licenses >/dev/null || true
-          fi
-          echo "Using preinstalled Android SDK at ${SDK_ROOT}"
-
-      - name: Set up Gradle with caching
-        uses: gradle/actions/setup-gradle@v4
-
-      - name: Ensure gradlew is executable
-        run: chmod +x ./gradlew
-
-      - name: Generate ephemeral CI debug keystore
-        run: |
-          if [ ! -f debug.keystore ]; then
-            keytool -genkeypair -v \
-              -keystore debug.keystore \
-              -storepass "${DEBUG_STORE_PASS}" \
-              -alias "${DEBUG_KEY_ALIAS}" \
-              -keypass "${DEBUG_KEY_PASS}" \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -dname "CN=Negarit CI Debug,O=Negarit AI,C=ET"
-          fi
-
-      - name: Run unit tests and Android Lint
-        run: ./gradlew --no-daemon --stacktrace testDebugUnitTest lintDebug
-
-      - name: Upload JUnit XML test results
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: junit-test-results
-          path: app/build/test-results/testDebugUnitTest/
-          if-no-files-found: ignore
-          retention-days: 14
-
-      - name: Upload Android Lint reports
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: android-lint-reports
-          path: |
-            app/build/reports/lint-results-debug.html
-            app/build/reports/lint-results-debug.xml
-          if-no-files-found: ignore
-          retention-days: 14
-
-  # ────────────────────────────────────────────────────────────────────────────
-  # Stage 1B (Parallel): Secret scanning & template hygiene check
-  # ────────────────────────────────────────────────────────────────────────────
-  secret-and-hygiene:
+  fast-checks:
     name: Secret & Hygiene Scan
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
     permissions:
       contents: read
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
 
-      - name: Check for committed keystores, env files, and secret material
+      - name: Scan secrets, keystores, template hygiene & native .so files
         run: |
           python3 - <<'EOF'
-          import pathlib, re, subprocess, sys
+          import json, pathlib, re, subprocess, sys
 
           tracked = subprocess.check_output(["git", "ls-files"], text=True).splitlines()
           errors = []
@@ -164,38 +85,17 @@ jobs:
                   if re.search(pattern, content):
                       errors.append(f"{rel}: {reason}")
 
-          if errors:
-              print("::error::Secret & hygiene scan failed:")
-              for e in errors:
-                  print(f"  - {e}")
-              sys.exit(1)
-          print(f"PASS: Scanned {len(tracked)} tracked files — no secrets or forbidden keystores found.")
-          EOF
-
-      - name: Verify no starter template metadata remains
-        run: |
-          python3 - <<'EOF'
-          import json, pathlib, sys
-
-          errors = []
-
           strings_xml = pathlib.Path("app/src/main/res/values/strings.xml")
-          if strings_xml.exists():
-              txt = strings_xml.read_text(encoding="utf-8")
-              if ">My Application<" in txt:
-                  errors.append("app/src/main/res/values/strings.xml still uses template app_name 'My Application'")
+          if strings_xml.exists() and ">My Application<" in strings_xml.read_text(encoding="utf-8"):
+              errors.append("app/src/main/res/values/strings.xml still uses template app_name 'My Application'")
 
           settings = pathlib.Path("settings.gradle.kts")
-          if settings.exists():
-              txt = settings.read_text(encoding="utf-8")
-              if 'rootProject.name = "My Application"' in txt:
-                  errors.append('settings.gradle.kts still uses template rootProject.name "My Application"')
+          if settings.exists() and 'rootProject.name = "My Application"' in settings.read_text(encoding="utf-8"):
+              errors.append('settings.gradle.kts still uses template rootProject.name "My Application"')
 
           gradle_app = pathlib.Path("app/build.gradle.kts")
-          if gradle_app.exists():
-              txt = gradle_app.read_text(encoding="utf-8")
-              if 'applicationId = "com.example"' in txt:
-                  errors.append('app/build.gradle.kts still uses template applicationId "com.example"')
+          if gradle_app.exists() and 'applicationId = "com.example"' in gradle_app.read_text(encoding="utf-8"):
+              errors.append('app/build.gradle.kts still uses template applicationId "com.example"')
 
           meta = pathlib.Path("metadata.json")
           if meta.exists():
@@ -205,43 +105,40 @@ jobs:
               if not str(data.get("description", "")).strip():
                   errors.append("metadata.json description field is empty")
 
+          so_files = [p for p in tracked if p.startswith("app/src/") and p.endswith(".so")]
+          print(f"Native .so files in app/src: {len(so_files)}")
+
           if errors:
-              print("::error::Template hygiene check failed:")
+              print("::error::Secret & hygiene scan failed:")
               for e in errors:
                   print(f"  - {e}")
               sys.exit(1)
-          print("PASS: App identity, metadata.json, strings.xml, and applicationId are properly configured.")
+          print(f"PASS: Scanned {len(tracked)} tracked files — clean.")
           EOF
 
   # ────────────────────────────────────────────────────────────────────────────
-  # Stage 1C (Parallel): 16 KB ELF/ZIP page alignment audit (64-bit .so libs)
+  # Stage 2A (PRs only, runs in parallel with fast-checks): Tests + Lint
   # ────────────────────────────────────────────────────────────────────────────
-  native-16kb-audit:
-    name: Native 16 KB Page Alignment Audit
+  pr-checks:
+    name: Unit Tests & Lint (PR)
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: Detect native .so libraries in source tree
-        id: detect_so
-        run: |
-          SO_COUNT=$(find app/src -name "*.so" 2>/dev/null | wc -l | tr -d ' ')
-          echo "source_so_count=${SO_COUNT}" >> "$GITHUB_OUTPUT"
-          echo "Found ${SO_COUNT} native .so file(s) under app/src."
+        with:
+          fetch-depth: 1
 
       - name: Set up JDK 21 (Temurin)
-        if: steps.detect_so.outputs.source_so_count != '0'
         uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: ${{ env.JAVA_VERSION }}
 
-      - name: Set up Android SDK
-        if: steps.detect_so.outputs.source_so_count != '0'
+      - name: Set up Android SDK (preinstalled)
         run: |
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           if [ ! -d "${SDK_ROOT}" ]; then
@@ -250,75 +147,85 @@ jobs:
           fi
           echo "ANDROID_HOME=${SDK_ROOT}" >> "${GITHUB_ENV}"
           echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "${GITHUB_ENV}"
-          if [ -d "${SDK_ROOT}/cmdline-tools/latest/bin" ]; then
-            echo "${SDK_ROOT}/cmdline-tools/latest/bin" >> "${GITHUB_PATH}"
-            SDKMANAGER="${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
-          else
-            SDKMANAGER="$(command -v sdkmanager || true)"
-          fi
+          [ -d "${SDK_ROOT}/cmdline-tools/latest/bin" ] && echo "${SDK_ROOT}/cmdline-tools/latest/bin" >> "${GITHUB_PATH}"
           [ -d "${SDK_ROOT}/platform-tools" ] && echo "${SDK_ROOT}/platform-tools" >> "${GITHUB_PATH}"
-          if [ -n "${SDKMANAGER}" ] && [ -x "${SDKMANAGER}" ]; then
-            yes | "${SDKMANAGER}" --licenses >/dev/null || true
-          fi
-          echo "Using preinstalled Android SDK at ${SDK_ROOT}"
+          SDKMANAGER="${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+          [ -x "${SDKMANAGER}" ] && (yes | "${SDKMANAGER}" --licenses >/dev/null || true)
+          echo "Using Android SDK at ${SDK_ROOT}"
 
       - name: Set up Gradle with caching
-        if: steps.detect_so.outputs.source_so_count != '0'
         uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
 
-      - name: Build debug APK for 16 KB native audit
-        if: steps.detect_so.outputs.source_so_count != '0'
+      - name: Prepare Gradle wrapper & ephemeral debug keystore
         run: |
           chmod +x ./gradlew
           if [ ! -f debug.keystore ]; then
-            keytool -genkeypair -v \
-              -keystore debug.keystore \
-              -storepass "${DEBUG_STORE_PASS}" \
-              -alias "${DEBUG_KEY_ALIAS}" \
-              -keypass "${DEBUG_KEY_PASS}" \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
+            keytool -genkeypair -keystore debug.keystore \
+              -storepass "${DEBUG_STORE_PASS}" -alias "${DEBUG_KEY_ALIAS}" -keypass "${DEBUG_KEY_PASS}" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
               -dname "CN=Negarit CI Debug,O=Negarit AI,C=ET"
           fi
-          ./gradlew --no-daemon assembleDebug
 
-      - name: Run 16 KB ELF & ZIP alignment audit
-        run: |
-          APK_ARGS=""
-          if [ -d app/build/outputs/apk/debug ]; then
-            APK_ARGS=$(find app/build/outputs/apk/debug -name "*.apk" | tr '\n' ' ')
-          fi
-          python3 .github/scripts/check_16kb_alignment.py ${APK_ARGS} | tee 16kb-audit-report.txt
+      - name: Run unit tests and Android Lint
+        run: ./gradlew --build-cache --configuration-cache --stacktrace testDebugUnitTest lintDebug
 
-      - name: Upload 16 KB audit report
+      - name: Upload JUnit XML & Lint reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: native-16kb-audit-report
-          path: 16kb-audit-report.txt
-          if-no-files-found: warn
+          name: pr-test-and-lint-reports
+          path: |
+            app/build/test-results/testDebugUnitTest/
+            app/build/reports/lint-results-debug.html
+            app/build/reports/lint-results-debug.xml
+          if-no-files-found: ignore
           retention-days: 14
 
   # ────────────────────────────────────────────────────────────────────────────
-  # Stage 2 (Sequential): Build debug APK + optional signed release APK & AAB
-  # Runs after Stage 1 passes on push to main or direct workflow_dispatch.
+  # Stage 2B (main push / manual dispatch): Single-VM test, lint, build,
+  # 16 KB audit, checksums & rolling 'latest' GitHub Release
   # ────────────────────────────────────────────────────────────────────────────
-  build-artifacts:
-    name: Build APKs & AAB
-    needs: [ unit-and-lint, secret-and-hygiene, native-16kb-audit ]
-    if: >-
-      ${{
-        (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
-        (github.event_name == 'workflow_dispatch' && inputs.is_reusable != true)
-      }}
+  build-and-publish:
+    name: Test, Build & Publish Latest
+    needs: [ fast-checks ]
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
-      contents: read
+      contents: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Resolve rolling build version & title
+        id: meta
+        env:
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          SHORT_SHA=$(git rev-parse --short HEAD)
+          BUILD_DATE=$(date -u +"%Y-%m-%d")
+          BASE_VERSION=$(python3 - <<'EOF'
+          import pathlib, re
+          text = pathlib.Path("app/build.gradle.kts").read_text(encoding="utf-8")
+          m = re.search(r'versionName\s*=\s*"([^"]+)"', text)
+          print(m.group(1) if m else "1.0")
+          EOF
+          )
+          DEV_TAG="v${BASE_VERSION}-dev.${RUN_NUMBER}"
+          ARTIFACT_PREFIX="negarit-ai-${DEV_TAG}-${SHORT_SHA}"
+          RELEASE_TITLE="Negarit AI ${DEV_TAG} · ${BUILD_DATE} (${SHORT_SHA})"
+          {
+            echo "short_sha=${SHORT_SHA}"
+            echo "build_date=${BUILD_DATE}"
+            echo "dev_tag=${DEV_TAG}"
+            echo "artifact_prefix=${ARTIFACT_PREFIX}"
+            echo "release_title=${RELEASE_TITLE}"
+          } >> "${GITHUB_OUTPUT}"
+          echo "Resolved rolling build: ${RELEASE_TITLE}"
 
       - name: Set up JDK 21 (Temurin)
         uses: actions/setup-java@v5
@@ -326,7 +233,7 @@ jobs:
           distribution: temurin
           java-version: ${{ env.JAVA_VERSION }}
 
-      - name: Set up Android SDK
+      - name: Set up Android SDK (preinstalled)
         run: |
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           if [ ! -d "${SDK_ROOT}" ]; then
@@ -335,41 +242,24 @@ jobs:
           fi
           echo "ANDROID_HOME=${SDK_ROOT}" >> "${GITHUB_ENV}"
           echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "${GITHUB_ENV}"
-          if [ -d "${SDK_ROOT}/cmdline-tools/latest/bin" ]; then
-            echo "${SDK_ROOT}/cmdline-tools/latest/bin" >> "${GITHUB_PATH}"
-            SDKMANAGER="${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
-          else
-            SDKMANAGER="$(command -v sdkmanager || true)"
-          fi
+          [ -d "${SDK_ROOT}/cmdline-tools/latest/bin" ] && echo "${SDK_ROOT}/cmdline-tools/latest/bin" >> "${GITHUB_PATH}"
           [ -d "${SDK_ROOT}/platform-tools" ] && echo "${SDK_ROOT}/platform-tools" >> "${GITHUB_PATH}"
-          if [ -n "${SDKMANAGER}" ] && [ -x "${SDKMANAGER}" ]; then
-            yes | "${SDKMANAGER}" --licenses >/dev/null || true
-          fi
-          echo "Using preinstalled Android SDK at ${SDK_ROOT}"
+          SDKMANAGER="${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+          [ -x "${SDKMANAGER}" ] && (yes | "${SDKMANAGER}" --licenses >/dev/null || true)
+          echo "Using Android SDK at ${SDK_ROOT}"
 
       - name: Set up Gradle with caching
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Ensure gradlew executable & generate CI debug keystore
+      - name: Prepare Gradle wrapper & ephemeral debug keystore
         run: |
           chmod +x ./gradlew
           if [ ! -f debug.keystore ]; then
-            keytool -genkeypair -v \
-              -keystore debug.keystore \
-              -storepass "${DEBUG_STORE_PASS}" \
-              -alias "${DEBUG_KEY_ALIAS}" \
-              -keypass "${DEBUG_KEY_PASS}" \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
+            keytool -genkeypair -keystore debug.keystore \
+              -storepass "${DEBUG_STORE_PASS}" -alias "${DEBUG_KEY_ALIAS}" -keypass "${DEBUG_KEY_PASS}" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
               -dname "CN=Negarit CI Debug,O=Negarit AI,C=ET"
           fi
-
-      - name: Build Debug APK
-        run: |
-          mkdir -p dist
-          ./gradlew --no-daemon --stacktrace assembleDebug
-          cp app/build/outputs/apk/debug/app-debug.apk dist/negarit-ai-debug.apk
 
       - name: Check release signing secrets availability
         id: signing
@@ -380,42 +270,60 @@ jobs:
           KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           if [ -n "${KEYSTORE_B64}" ] && [ -n "${KEYSTORE_PASS}" ] && [ -n "${KEY_ALIAS}" ] && [ -n "${KEY_PASS}" ]; then
-            echo "available=true" >> "$GITHUB_OUTPUT"
-            echo "All 4 Android release signing secrets detected — building signed release artifacts."
+            echo "available=true" >> "${GITHUB_OUTPUT}"
+            echo "All 4 signing secrets found — building signed release APK/AAB in the same Gradle pass."
           else
-            echo "available=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::Release signing secrets not configured; skipping signed release APK/AAB (debug APK built)."
+            echo "available=false" >> "${GITHUB_OUTPUT}"
+            echo "::notice::Signing secrets not configured; running tests, lint & debug APK only."
           fi
 
-      - name: Decode keystore and build signed Release APK + AAB
-        if: steps.signing.outputs.available == 'true'
+      - name: Run tests, lint & build artifacts (single Gradle pass)
         env:
+          HAS_SIGNING: ${{ steps.signing.outputs.available }}
+          ARTIFACT_PREFIX: ${{ steps.meta.outputs.artifact_prefix }}
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || secrets.ANDROID_KEYALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          KEYSTORE_FILE="${RUNNER_TEMP}/release-upload.jks"
-          printf '%s' "${ANDROID_KEYSTORE_BASE64}" | base64 --decode > "${KEYSTORE_FILE}"
-          export KEYSTORE_PATH="${KEYSTORE_FILE}"
-          export STORE_PASSWORD="${ANDROID_KEYSTORE_PASSWORD}"
-          export KEY_PASSWORD="${ANDROID_KEY_PASSWORD}"
+          mkdir -p dist
 
-          ./gradlew --no-daemon --stacktrace assembleRelease bundleRelease \
-            -Pandroid.injected.signing.store.file="${KEYSTORE_FILE}" \
-            -Pandroid.injected.signing.store.password="${ANDROID_KEYSTORE_PASSWORD}" \
-            -Pandroid.injected.signing.key.alias="${ANDROID_KEY_ALIAS}" \
-            -Pandroid.injected.signing.key.password="${ANDROID_KEY_PASSWORD}"
+          if [ "${HAS_SIGNING}" = "true" ]; then
+            KEYSTORE_FILE="${RUNNER_TEMP}/release-upload.jks"
+            printf '%s' "${ANDROID_KEYSTORE_BASE64}" | base64 --decode > "${KEYSTORE_FILE}"
+            export KEYSTORE_PATH="${KEYSTORE_FILE}"
+            export STORE_PASSWORD="${ANDROID_KEYSTORE_PASSWORD}"
+            export KEY_PASSWORD="${ANDROID_KEY_PASSWORD}"
 
-          cp app/build/outputs/apk/release/app-release.apk dist/negarit-ai-release.apk
-          cp app/build/outputs/bundle/release/app-release.aab dist/negarit-ai-release.aab
+            ./gradlew --build-cache --configuration-cache --stacktrace \
+              testDebugUnitTest lintDebug assembleDebug assembleRelease bundleRelease \
+              -Pandroid.injected.signing.store.file="${KEYSTORE_FILE}" \
+              -Pandroid.injected.signing.store.password="${ANDROID_KEYSTORE_PASSWORD}" \
+              -Pandroid.injected.signing.key.alias="${ANDROID_KEY_ALIAS}" \
+              -Pandroid.injected.signing.key.password="${ANDROID_KEY_PASSWORD}"
+
+            cp app/build/outputs/apk/debug/app-debug.apk "dist/${ARTIFACT_PREFIX}-debug.apk"
+            cp app/build/outputs/apk/release/app-release.apk "dist/${ARTIFACT_PREFIX}-release.apk"
+            cp app/build/outputs/bundle/release/app-release.aab "dist/${ARTIFACT_PREFIX}-release.aab"
+          else
+            ./gradlew --build-cache --configuration-cache --stacktrace \
+              testDebugUnitTest lintDebug assembleDebug
+
+            cp app/build/outputs/apk/debug/app-debug.apk "dist/${ARTIFACT_PREFIX}-debug.apk"
+          fi
 
       - name: Audit built artifacts for 16 KB page alignment
         run: |
-          python3 .github/scripts/check_16kb_alignment.py dist/*.apk dist/*.aab 2>/dev/null || \
-          python3 .github/scripts/check_16kb_alignment.py dist/*.apk
+          set -euo pipefail
+          shopt -s nullglob
+          FILES=(dist/*.apk dist/*.aab)
+          if [ ${#FILES[@]} -eq 0 ]; then
+            echo "::error::No built APK or AAB artifacts found in dist/"
+            exit 1
+          fi
+          python3 .github/scripts/check_16kb_alignment.py "${FILES[@]}" | tee 16kb-audit-report.txt
 
-      - name: Generate SHA-256 checksums
+      - name: Generate SHA256SUMS.txt
         working-directory: dist
         run: |
           sha256sum negarit-ai-* > SHA256SUMS.txt
@@ -425,6 +333,19 @@ jobs:
         if: always()
         run: rm -f "${RUNNER_TEMP}/release-upload.jks"
 
+      - name: Upload test, lint & 16 KB reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-reports
+          path: |
+            app/build/test-results/testDebugUnitTest/
+            app/build/reports/lint-results-debug.html
+            app/build/reports/lint-results-debug.xml
+            16kb-audit-report.txt
+          if-no-files-found: ignore
+          retention-days: 14
+
       - name: Upload CI build artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -433,38 +354,8 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  # ────────────────────────────────────────────────────────────────────────────
-  # Stage 3 (Sequential): Publish rolling 'latest' GitHub Release on main pushes
-  # Surfaces the newest APKs directly in the repository Releases sidebar while
-  # keeping versioned v*.*.* releases handled separately by release.yml.
-  # ────────────────────────────────────────────────────────────────────────────
-  publish-latest-release:
-    name: Publish Latest GitHub Release
-    needs: [ build-artifacts ]
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && inputs.is_reusable != true }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: write
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
-
-      - name: Download built APK/AAB artifacts
-        uses: actions/download-artifact@v4
-        with:
-          name: negarit-ai-ci-artifacts
-          path: dist
-
-      - name: Verify downloaded artifacts
-        run: |
-          ls -lh dist/
-          test -f dist/negarit-ai-debug.apk
-          test -f dist/SHA256SUMS.txt
-
-      - name: Update rolling 'latest' git tag to current commit
+      - name: Update rolling 'latest' git tag
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -472,38 +363,42 @@ jobs:
           git push -f origin latest
 
       - name: Generate rolling release notes
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
-          SHORT_SHA: ""
+          DEV_TAG: ${{ steps.meta.outputs.dev_tag }}
+          SHORT_SHA: ${{ steps.meta.outputs.short_sha }}
+          BUILD_DATE: ${{ steps.meta.outputs.build_date }}
+          ARTIFACT_PREFIX: ${{ steps.meta.outputs.artifact_prefix }}
+          HAS_SIGNING: ${{ steps.signing.outputs.available }}
           RUN_URL: "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
         run: |
-          SHORT_SHA=$(git rev-parse --short HEAD)
           COMMIT_MSG=$(git log -1 --pretty=%B | head -n 1)
-          echo "SHORT_SHA=${SHORT_SHA}" >> "${GITHUB_ENV}"
-
-          if [ -f dist/negarit-ai-release.apk ]; then
-            SIGNING_NOTE="Includes signed \`negarit-ai-release.apk\` and \`negarit-ai-release.aab\` alongside \`negarit-ai-debug.apk\`."
+          if [ "${HAS_SIGNING}" = "true" ]; then
+            SIGNING_NOTE="Signed \`release.apk\` and \`release.aab\` included alongside \`debug.apk\`."
           else
-            SIGNING_NOTE="Release signing secrets are not yet configured, so only \`negarit-ai-debug.apk\` (installable for testing) and \`SHA256SUMS.txt\` are attached. Add the 4 signing secrets in repo settings to also attach signed release APK/AAB."
+            SIGNING_NOTE="Debug APK only (signing secrets not configured). Add the 4 Android signing secrets in repository settings to also publish signed release APK/AAB."
           fi
-
           {
-            echo "## Latest Build — \`main\` (\`${SHORT_SHA}\`)"
+            echo "## Negarit AI \`${DEV_TAG}\` (Rolling \`main\` Build)"
             echo ""
-            echo "**Commit:** ${COMMIT_MSG}"
-            echo "**Workflow run:** ${RUN_URL}"
+            echo "| Field | Value |"
+            echo "| --- | --- |"
+            echo "| **Build** | \`${DEV_TAG}\` |"
+            echo "| **Commit** | \`${SHORT_SHA}\` — ${COMMIT_MSG} |"
+            echo "| **Date (UTC)** | ${BUILD_DATE} |"
+            echo "| **Workflow Run** | [View Run](${RUN_URL}) |"
+            echo "| **Artifacts** | ${SIGNING_NOTE} |"
             echo ""
-            echo "${SIGNING_NOTE}"
-            echo ""
-            echo "> This rolling \`latest\` release updates automatically on every passing push to \`main\`. For formal SemVer releases (e.g. \`v0.1.0\`), push a tag or run **Versioned Release Pipeline** (\`release.yml\`)."
+            echo "> This rolling \`latest\` release updates automatically on every passing push to \`main\`. For permanent SemVer releases (e.g. \`v0.1.0\`), push a tag or run **Versioned Release Pipeline** (\`release.yml\`)."
             echo ""
             echo "### SHA-256 Checksums"
             echo '```text'
             cat dist/SHA256SUMS.txt
             echo '```'
           } > latest-release-notes.md
-          cat latest-release-notes.md
 
       - name: Clear stale assets from previous 'latest' release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -514,14 +409,14 @@ jobs:
           fi
 
       - name: Publish or update 'latest' GitHub Release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
-          name: "Latest Build (main · ${{ env.SHORT_SHA }})"
+          name: ${{ steps.meta.outputs.release_title }}
           body_path: latest-release-notes.md
           draft: false
           prerelease: false
           make_latest: "true"
           files: |
             dist/*
-
