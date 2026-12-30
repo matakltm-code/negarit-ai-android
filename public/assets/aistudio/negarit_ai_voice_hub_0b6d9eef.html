@@ -1,0 +1,483 @@
+<!DOCTYPE html><html lang="en" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Negarit AI — Voice Hub</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'brand-green': '#0F5132',
+        'brand-green-deep': '#1B4332',
+        'brand-gold': '#D4A373',
+        'brand-ochre': '#F4A261',
+        'primary': '#95D4AC',
+        'on-primary': '#003920',
+        'primary-container': '#0F5132',
+        'on-primary-container': '#84C39B',
+        'secondary': '#F0BD8B',
+        'on-secondary': '#482904',
+        'secondary-container': '#65411A',
+        'on-secondary-container': '#E1AF7E',
+        'tertiary': '#FFB780',
+        'on-tertiary': '#4E2600',
+        'tertiary-container': '#6F3800',
+        'on-tertiary-container': '#F4A261',
+        'error': '#FFB4AB',
+        'on-error': '#690005',
+        'error-container': '#93000A',
+        'on-error-container': '#FFDAD6',
+        'background': '#131313',
+        'on-background': '#E5E2E1',
+        'surface': '#131313',
+        'surface-dim': '#131313',
+        'surface-bright': '#393939',
+        'surface-container-lowest': '#0E0E0E',
+        'surface-container-low': '#1C1B1B',
+        'surface-container': '#201F1F',
+        'surface-container-high': '#2A2A2A',
+        'surface-container-highest': '#353534',
+        'on-surface': '#E5E2E1',
+        'surface-variant': '#404942',
+        'on-surface-variant': '#C0C9C0',
+        'outline': '#8A938B',
+        'outline-variant': '#404942',
+        'inverse-surface': '#E5E2E1',
+        'inverse-on-surface': '#313030',
+        'inverse-primary': '#2D6A48',
+        'shadow': '#000000',
+        'scrim': '#000000',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'DEFAULT': '12px',
+        'md': '16px',
+        'lg': '20px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '32px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'display': ['"Red Hat Text"', 'sans-serif'],
+        'headline': ['"Red Hat Text"', 'sans-serif'],
+        'title': ['"Red Hat Text"', 'sans-serif'],
+        'body': ['"Radio Canada Big"', 'sans-serif'],
+        'label': ['"Red Hat Text"', 'sans-serif'],
+        'mono': ['"Source Code Pro"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['40px', { lineHeight: '46px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-lg-mobile': ['28px', { lineHeight: '34px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['32px', { lineHeight: '38px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg-mobile': ['22px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '700' }],
+        'headline-sm': ['20px', { lineHeight: '26px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['16px', { lineHeight: '22px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'body-lg': ['16px', { lineHeight: '24px', letterSpacing: '0.15px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0.15px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.4px', fontWeight: '600' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '220ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Red+Hat+Text:wght@600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Radio+Canada+Big:wght@400;500;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Source+Code+Pro:wght@500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Ethiopic:wght@400;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }
+    [hidden] { display: none !important; }
+    body { font-family: 'Radio Canada Big', 'Noto Sans Ethiopic', sans-serif; }
+    @keyframes wavePulse {
+      0%, 100% { transform: scaleY(0.35); }
+      50% { transform: scaleY(1); }
+    }
+    .wave-bar { animation: wavePulse 0.7s ease-in-out infinite; transform-origin: center; }
+    .wave-bar:nth-child(2) { animation-delay: 0.1s; }
+    .wave-bar:nth-child(3) { animation-delay: 0.25s; }
+    .wave-bar:nth-child(4) { animation-delay: 0.15s; }
+    .wave-bar:nth-child(5) { animation-delay: 0.3s; }
+    @keyframes ringPulse {
+      0% { transform: scale(1); opacity: 0.6; }
+      100% { transform: scale(1.45); opacity: 0; }
+    }
+    .mic-ring { animation: ringPulse 1.4s ease-out infinite; }
+  </style>
+</head>
+<body class="bg-surface text-on-surface min-h-[884px] flex flex-col" data-stitch-vh="min-h-[884px]===min-h-screen">
+  <div class="w-full max-w-md mx-auto min-h-[884px] flex flex-col relative" data-stitch-vh="min-h-[884px]===min-h-screen">
+
+    <!-- Shared App Shell Header -->
+    <header class="sticky top-0 z-20 bg-surface/95 border-b border-outline-variant px-page-margin py-gutter-md flex items-center justify-between gap-gutter-sm">
+      <div class="flex items-center gap-gutter-sm">
+        <div class="w-9 h-9 rounded-sm bg-primary-container flex items-center justify-center">
+          <span class="material-symbols-outlined text-primary text-title-md">graphic_eq</span>
+        </div>
+        <div class="flex flex-col">
+          <span class="font-headline text-title-md text-on-surface" data-design-text-token="title-md">ነጋሪት AI</span>
+          <span class="font-label text-label-sm text-on-surface-variant" data-design-text-token="label-sm">Negarit Voice Hub</span>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-gutter-xs">
+        <span data-component-id="badge-success" data-component-type="badge" data-component-variant="success" role="status" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-primary-container text-on-primary-container border border-primary/30">
+          <span class="material-symbols-outlined text-body-sm" aria-hidden="true">offline_pin</span>
+          <span class="font-label text-label-sm" data-design-text-token="label-sm">100% Offline</span>
+        </span>
+      </div>
+    </header>
+
+    <!-- Main Dashboard Content -->
+    <main class="flex-1 px-page-margin py-gutter-lg pb-28 flex flex-col gap-gutter-lg">
+
+      <!-- Language & Model Status Strip -->
+      <section class="flex items-center justify-between gap-gutter-sm p-gutter-md rounded-DEFAULT bg-surface-container-low border border-outline-variant">
+        <div class="flex items-center gap-gutter-sm">
+          <span class="material-symbols-outlined text-secondary text-title-md">translate</span>
+          <span class="font-label text-label-lg text-on-surface" data-design-text-token="label-lg">አማርኛ / Amharic</span>
+        </div>
+        <span class="font-mono text-mono-sm text-primary tabular-nums" data-design-text-token="mono-sm">TinyASR 35MB • Ready</span>
+      </section>
+
+      <!-- Floating Assistant Trigger Preview Banner -->
+      <section class="p-gutter-md rounded-md bg-surface-container border border-outline-variant flex items-center justify-between gap-gutter-sm">
+        <div class="flex items-center gap-gutter-md">
+          <div class="w-10 h-10 rounded-full bg-primary-container border border-primary/40 flex items-center justify-center shrink-0">
+            <span class="material-symbols-outlined text-primary">mic</span>
+          </div>
+          <div class="flex flex-col">
+            <span class="font-title text-title-md text-on-surface" data-design-text-token="title-md">Floating Overlay Bubble</span>
+            <span class="font-body text-body-sm text-on-surface-variant" data-design-text-token="body-sm">Preview how Negarit floats over other apps</span>
+          </div>
+        </div>
+        <button id="btn-toggle-float" type="button" onclick="toggleFloatingPreview()" class="min-h-[36px] px-gutter-md py-gutter-xs rounded-full bg-surface-container-high text-secondary border border-secondary/30 font-label text-label-sm">
+          <span data-design-text-token="label-sm">Preview</span>
+        </button>
+      </section>
+
+      <!-- Centerpiece: Pulsating Voice Orb & Live Transcript Box -->
+      <section class="p-gutter-xl rounded-xl bg-surface-container-low border border-outline-variant flex flex-col items-center gap-gutter-lg">
+        <div class="relative flex items-center justify-center">
+          <span id="mic-pulse-ring" hidden class="mic-ring absolute w-28 h-28 rounded-full bg-primary/30 pointer-events-none"></span>
+          <button id="btn-voice-orb" type="button" onclick="simulateVoiceCapture()" aria-label="Tap to Speak" class="relative z-10 w-28 h-28 rounded-full bg-primary-container border-2 border-primary flex flex-col items-center justify-center gap-gutter-xs transition-transform duration-state-change ease-state-change active:scale-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-secondary">
+            <span id="orb-icon" class="material-symbols-outlined text-primary text-display-lg-mobile">mic</span>
+            <div id="waveform-bars" hidden class="flex items-center gap-1 h-5">
+              <span class="wave-bar w-1 h-4 rounded-full bg-primary"></span>
+              <span class="wave-bar w-1 h-5 rounded-full bg-secondary"></span>
+              <span class="wave-bar w-1 h-3 rounded-full bg-primary"></span>
+              <span class="wave-bar w-1 h-5 rounded-full bg-secondary"></span>
+              <span class="wave-bar w-1 h-4 rounded-full bg-primary"></span>
+            </div>
+          </button>
+        </div>
+
+        <div class="w-full flex flex-col items-center gap-gutter-sm text-center">
+          <span id="voice-status-label" class="font-headline text-headline-sm text-on-surface" data-design-text-token="headline-sm">
+            ለመናገር ይጫኑ / Tap to Speak
+          </span>
+          <div id="transcript-box" class="w-full p-gutter-md rounded-DEFAULT bg-surface-container border border-outline-variant flex flex-col gap-gutter-xs text-left">
+            <span class="font-label text-label-sm text-on-surface-variant" data-design-text-token="label-sm">Live Local Transcript</span>
+            <p id="transcript-text" class="font-body text-body-lg text-on-surface" data-design-text-token="body-lg">
+              &#34;ለአበበ ደውል...&#34; — Ready for voice command
+            </p>
+            <div id="intent-chip-row" class="flex items-center justify-between gap-gutter-sm pt-gutter-xs border-t border-outline-variant">
+              <span id="extracted-intent-text" class="font-label text-label-sm text-primary" data-design-text-token="label-sm">
+                ድምፅ ትዕዛዝ: ስልክ መደወል | Intent: Call Abebe
+              </span>
+              <span class="font-mono text-mono-sm text-secondary tabular-nums" data-design-text-token="mono-sm">Tier 1 • 12ms</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Active Safety Confirmation Card (Visible on high-impact command) -->
+      <section id="confirmation-card" hidden class="p-gutter-lg rounded-lg bg-surface-container-high border-2 border-secondary flex flex-col gap-gutter-md">
+        <div class="flex items-start justify-between gap-gutter-sm">
+          <div class="flex items-center gap-gutter-sm">
+            <span class="material-symbols-outlined text-secondary">shield</span>
+            <div class="flex flex-col">
+              <span class="font-title text-title-md text-on-surface" data-design-text-token="title-md">እርምጃውን ያረጋግጡ / Confirm Action</span>
+              <span id="confirm-action-detail" class="font-body text-body-md text-secondary" data-design-text-token="body-md">
+                Call Abebe (+251 911 234 567)
+              </span>
+            </div>
+          </div>
+          <span id="confirm-timer-text" class="font-mono text-mono-sm text-tertiary tabular-nums" data-design-text-token="mono-sm">5s</span>
+        </div>
+
+        <div class="w-full h-2 rounded-full bg-surface-container-lowest overflow-hidden">
+          <div id="confirm-progress-bar" class="h-full bg-secondary transition-transform duration-100 origin-left" style="width: 100%;"></div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-gutter-sm">
+          <button type="button" onclick="cancelAction()" class="min-h-[48px] px-gutter-md py-gutter-sm rounded-full bg-error-container text-on-error-container font-label text-label-lg">
+            <span data-design-text-token="label-lg">ሰርዝ / CANCEL</span>
+          </button>
+          <button type="button" onclick="confirmAction()" class="min-h-[48px] px-gutter-md py-gutter-sm rounded-full bg-primary text-on-primary font-label text-label-lg">
+            <span data-design-text-token="label-lg">አረጋግጥ / CONFIRM</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- Execution Feedback Banner -->
+      <section id="execution-banner" hidden class="p-gutter-md rounded-md bg-primary-container text-on-primary-container border border-primary/40 flex items-center justify-between gap-gutter-sm">
+        <div class="flex items-center gap-gutter-sm">
+          <span class="material-symbols-outlined">check_circle</span>
+          <span id="execution-banner-text" class="font-label text-label-lg" data-design-text-token="label-lg">Action executed locally</span>
+        </div>
+        <button type="button" onclick="document.getElementById(&#39;execution-banner&#39;).hidden = true" class="text-on-primary-container">
+          <span class="material-symbols-outlined text-title-md">close</span>
+        </button>
+      </section>
+
+      <!-- Quick Deterministic Action Shortcuts -->
+      <section class="flex flex-col gap-gutter-sm">
+        <div class="flex items-center justify-between">
+          <h2 class="font-title text-title-md text-on-surface" data-design-text-token="title-md">ፈጣን ትዕዛዞች / Quick Intents</h2>
+          <span class="font-label text-label-sm text-on-surface-variant" data-design-text-token="label-sm">Tap to simulate</span>
+        </div>
+
+        <div class="grid grid-cols-2 gap-gutter-md">
+          <button type="button" onclick="triggerIntent(&#39;ለአበበ ደውል&#39;, &#39;Call Contact Abebe (+251 911 234 567)&#39;, true)" data-component-id="card-interactive-2" data-component-type="card" data-component-variant="interactive" class="p-gutter-md rounded-md bg-surface-container border border-outline-variant flex flex-col items-start gap-gutter-sm text-left hover:bg-surface-container-high">
+            <div class="w-full flex items-center justify-between">
+              <span class="material-symbols-outlined text-primary">call</span>
+              <span class="font-label text-label-sm text-secondary" data-design-text-token="label-sm">ስልክ</span>
+            </div>
+            <div>
+              <div class="font-title text-title-md text-on-surface" data-design-text-token="title-md">Call Contact</div>
+              <div class="font-body text-body-sm text-on-surface-variant" data-design-text-token="body-sm">ለአበበ ደውል</div>
+            </div>
+          </button>
+
+          <button type="button" onclick="triggerIntent(&#39;መልዕክት ለኤልሳ ላክ፡ ሰላም ነው&#39;, &#39;Draft SMS to Elsa: ሰላም ነው&#39;, true)" data-component-id="card-interactive-2" data-component-type="card" data-component-variant="interactive" class="p-gutter-md rounded-md bg-surface-container border border-outline-variant flex flex-col items-start gap-gutter-sm text-left hover:bg-surface-container-high">
+            <div class="w-full flex items-center justify-between">
+              <span class="material-symbols-outlined text-primary">sms</span>
+              <span class="font-label text-label-sm text-secondary" data-design-text-token="label-sm">መልዕክት</span>
+            </div>
+            <div>
+              <div class="font-title text-title-md text-on-surface" data-design-text-token="title-md">Send SMS</div>
+              <div class="font-body text-body-sm text-on-surface-variant" data-design-text-token="body-sm">ለኤልሳ ላክ</div>
+            </div>
+          </button>
+
+          <button type="button" onclick="triggerIntent(&#39;ቴሌብር ክፈት&#39;, &#39;Open Telebirr (Safety Gate Active)&#39;, true)" data-component-id="card-interactive-2" data-component-type="card" data-component-variant="interactive" class="p-gutter-md rounded-md bg-surface-container border border-outline-variant flex flex-col items-start gap-gutter-sm text-left hover:bg-surface-container-high">
+            <div class="w-full flex items-center justify-between">
+              <span class="material-symbols-outlined text-secondary">account_balance_wallet</span>
+              <span class="font-label text-label-sm text-secondary" data-design-text-token="label-sm">ቴሌብር</span>
+            </div>
+            <div>
+              <div class="font-title text-title-md text-on-surface" data-design-text-token="title-md">Open Telebirr</div>
+              <div class="font-body text-body-sm text-on-surface-variant" data-design-text-token="body-sm">ቴሌብር ክፈት</div>
+            </div>
+          </button>
+
+          <button type="button" onclick="triggerIntent(&#39;ማንቂያ ሰዓት 12፡30 አድርግ&#39;, &#39;Set Alarm for 6:30 AM (12:30 LT)&#39;, false)" data-component-id="card-interactive-2" data-component-type="card" data-component-variant="interactive" class="p-gutter-md rounded-md bg-surface-container border border-outline-variant flex flex-col items-start gap-gutter-sm text-left hover:bg-surface-container-high">
+            <div class="w-full flex items-center justify-between">
+              <span class="material-symbols-outlined text-primary">alarm</span>
+              <span class="font-label text-label-sm text-secondary" data-design-text-token="label-sm">ማንቂያ</span>
+            </div>
+            <div>
+              <div class="font-title text-title-md text-on-surface" data-design-text-token="title-md">Set Alarm</div>
+              <div class="font-body text-body-sm text-on-surface-variant" data-design-text-token="body-sm">12፡30 አድርግ</div>
+            </div>
+          </button>
+
+          <button type="button" onclick="triggerIntent(&#39;ፍላሽ አብራ&#39;, &#39;Toggle Device Flashlight ON&#39;, false)" data-component-id="card-interactive-2" data-component-type="card" data-component-variant="interactive" class="p-gutter-md rounded-md bg-surface-container border border-outline-variant flex flex-col items-start gap-gutter-sm text-left hover:bg-surface-container-high">
+            <div class="w-full flex items-center justify-between">
+              <span class="material-symbols-outlined text-tertiary">flashlight_on</span>
+              <span class="font-label text-label-sm text-secondary" data-design-text-token="label-sm">ፍላሽ</span>
+            </div>
+            <div>
+              <div class="font-title text-title-md text-on-surface" data-design-text-token="title-md">Flashlight</div>
+              <div class="font-body text-body-sm text-on-surface-variant" data-design-text-token="body-sm">ፍላሽ አብራ</div>
+            </div>
+          </button>
+
+          <button type="button" onclick="triggerIntent(&#39;ማስታወሻ ያዝ፡ ስብሰባ አለኝ&#39;, &#39;Save Offline Note: ስብሰባ አለኝ&#39;, false)" data-component-id="card-interactive-2" data-component-type="card" data-component-variant="interactive" class="p-gutter-md rounded-md bg-surface-container border border-outline-variant flex flex-col items-start gap-gutter-sm text-left hover:bg-surface-container-high">
+            <div class="w-full flex items-center justify-between">
+              <span class="material-symbols-outlined text-primary">edit_note</span>
+              <span class="font-label text-label-sm text-secondary" data-design-text-token="label-sm">ማስታወሻ</span>
+            </div>
+            <div>
+              <div class="font-title text-title-md text-on-surface" data-design-text-token="title-md">Take Note</div>
+              <div class="font-body text-body-sm text-on-surface-variant" data-design-text-token="body-sm">ማስታወሻ ያዝ</div>
+            </div>
+          </button>
+        </div>
+      </section>
+    </main>
+
+    <!-- Floating Overlay Simulator Bubble -->
+    <div id="floating-overlay-bubble" hidden class="fixed bottom-24 right-4 z-30 flex items-center gap-gutter-sm p-gutter-sm pr-gutter-md rounded-full bg-primary-container border-2 border-secondary">
+      <span class="w-10 h-10 rounded-full bg-primary text-on-primary flex items-center justify-center">
+        <span class="material-symbols-outlined">graphic_eq</span>
+      </span>
+      <div class="flex flex-col">
+        <span class="font-label text-label-sm text-on-surface" data-design-text-token="label-sm">Negarit Overlay</span>
+        <span class="font-body text-body-sm text-on-primary-container" data-design-text-token="body-sm">Tap anywhere to speak</span>
+      </div>
+    </div>
+
+    <!-- Shared Bottom Navigation Bar -->
+    <nav class="fixed bottom-0 left-0 right-0 z-20 max-w-md mx-auto bg-surface-container-low border-t border-outline-variant px-gutter-sm py-gutter-sm grid grid-cols-4 gap-gutter-xs">
+      <a href="../dashboard/VoiceHub.html" class="flex flex-col items-center justify-center gap-gutter-xs min-h-[48px] rounded-md bg-primary-container text-on-primary-container">
+        <span class="material-symbols-outlined text-title-md" style="font-variation-settings: &#39;FILL&#39; 1;">mic</span>
+        <span class="font-label text-label-sm" data-design-text-token="label-sm">Voice Hub</span>
+      </a>
+      <a href="../model-manager/ModelManager.html" class="flex flex-col items-center justify-center gap-gutter-xs min-h-[48px] rounded-md text-on-surface-variant hover:bg-surface-container">
+        <span class="material-symbols-outlined text-title-md">memory</span>
+        <span class="font-label text-label-sm" data-design-text-token="label-sm">Models</span>
+      </a>
+      <a href="../command-history/CommandHistory.html" class="flex flex-col items-center justify-center gap-gutter-xs min-h-[48px] rounded-md text-on-surface-variant hover:bg-surface-container">
+        <span class="material-symbols-outlined text-title-md">history</span>
+        <span class="font-label text-label-sm" data-design-text-token="label-sm">History</span>
+      </a>
+      <a href="../settings/Settings.html" class="flex flex-col items-center justify-center gap-gutter-xs min-h-[48px] rounded-md text-on-surface-variant hover:bg-surface-container">
+        <span class="material-symbols-outlined text-title-md">settings</span>
+        <span class="font-label text-label-sm" data-design-text-token="label-sm">Settings</span>
+      </a>
+    </nav>
+
+  </div>
+
+  <script>
+    let countdownInterval = null;
+    let isListening = false;
+    const samplePhrases = [
+      { am: 'ለአበበ ደውል', intent: 'Call Abebe (+251 911 234 567)', confirm: true },
+      { am: 'መልዕክት ለኤልሳ ላክ፡ ሰላም ነው', intent: 'Draft SMS to Elsa: ሰላም ነው', confirm: true },
+      { am: 'ማንቂያ ሰዓት 12፡30 አድርግ', intent: 'Set Alarm for 6:30 AM', confirm: false },
+      { am: 'ፍላሽ አብራ', intent: 'Toggle Flashlight ON', confirm: false }
+    ];
+    let sampleIdx = 0;
+
+    function simulateVoiceCapture() {
+      if (isListening) return;
+      isListening = true;
+      const ring = document.getElementById('mic-pulse-ring');
+      const icon = document.getElementById('orb-icon');
+      const bars = document.getElementById('waveform-bars');
+      const label = document.getElementById('voice-status-label');
+      const textEl = document.getElementById('transcript-text');
+
+      ring.hidden = false;
+      icon.hidden = true;
+      bars.hidden = false;
+      label.textContent = 'እያዳመጠ ነው... / Listening...';
+      textEl.textContent = '...';
+
+      const phrase = samplePhrases[sampleIdx % samplePhrases.length];
+      sampleIdx++;
+
+      setTimeout(() => {
+        textEl.textContent = '"' + phrase.am + '..."';
+      }, 650);
+
+      setTimeout(() => {
+        isListening = false;
+        ring.hidden = true;
+        icon.hidden = false;
+        bars.hidden = true;
+        label.textContent = 'ለመናገር ይጫኑ / Tap to Speak';
+        triggerIntent(phrase.am, phrase.intent, phrase.confirm);
+      }, 1450);
+    }
+
+    function triggerIntent(transcript, intentLabel, needsConfirm) {
+      document.getElementById('transcript-text').textContent = '"' + transcript + '"';
+      document.getElementById('extracted-intent-text').textContent = 'Intent: ' + intentLabel;
+      document.getElementById('execution-banner').hidden = true;
+
+      if (needsConfirm) {
+        startConfirmation(intentLabel);
+      } else {
+        document.getElementById('confirmation-card').hidden = true;
+        showExecutionBanner('Executed locally: ' + intentLabel);
+      }
+    }
+
+    function startConfirmation(detail) {
+      if (countdownInterval) clearInterval(countdownInterval);
+      const card = document.getElementById('confirmation-card');
+      const detailEl = document.getElementById('confirm-action-detail');
+      const timerEl = document.getElementById('confirm-timer-text');
+      const bar = document.getElementById('confirm-progress-bar');
+
+      detailEl.textContent = detail;
+      card.hidden = false;
+
+      let remaining = 5.0;
+      timerEl.textContent = '5s';
+      bar.style.width = '100%';
+
+      countdownInterval = setInterval(() => {
+        remaining -= 0.1;
+        if (remaining <= 0) {
+          clearInterval(countdownInterval);
+          card.hidden = true;
+          showExecutionBanner('Timed out safely — Action cancelled');
+          return;
+        }
+        timerEl.textContent = Math.ceil(remaining) + 's';
+        bar.style.width = Math.max(0, (remaining / 5.0) * 100) + '%';
+      }, 100);
+    }
+
+    function confirmAction() {
+      if (countdownInterval) clearInterval(countdownInterval);
+      document.getElementById('confirmation-card').hidden = true;
+      const detail = document.getElementById('confirm-action-detail').textContent;
+      showExecutionBanner('Confirmed & Launched: ' + detail);
+    }
+
+    function cancelAction() {
+      if (countdownInterval) clearInterval(countdownInterval);
+      document.getElementById('confirmation-card').hidden = true;
+      showExecutionBanner('ተሰርዟል / Action Cancelled');
+    }
+
+    function showExecutionBanner(msg) {
+      const banner = document.getElementById('execution-banner');
+      document.getElementById('execution-banner-text').textContent = msg;
+      banner.hidden = false;
+    }
+
+    function toggleFloatingPreview() {
+      const bubble = document.getElementById('floating-overlay-bubble');
+      bubble.hidden = !bubble.hidden;
+    }
+  </script>
+
+
+</body></html>

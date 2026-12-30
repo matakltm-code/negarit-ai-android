@@ -1,0 +1,286 @@
+<!DOCTYPE html><html lang="en" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Negarit AI — Settings &amp; Localization</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'brand-green': '#0F5132',
+        'brand-green-deep': '#1B4332',
+        'brand-gold': '#D4A373',
+        'brand-ochre': '#F4A261',
+        'primary': '#95D4AC',
+        'on-primary': '#003920',
+        'primary-container': '#0F5132',
+        'on-primary-container': '#84C39B',
+        'secondary': '#F0BD8B',
+        'on-secondary': '#482904',
+        'secondary-container': '#65411A',
+        'on-secondary-container': '#E1AF7E',
+        'tertiary': '#FFB780',
+        'on-tertiary': '#4E2600',
+        'tertiary-container': '#6F3800',
+        'on-tertiary-container': '#F4A261',
+        'error': '#FFB4AB',
+        'on-error': '#690005',
+        'error-container': '#93000A',
+        'on-error-container': '#FFDAD6',
+        'background': '#131313',
+        'on-background': '#E5E2E1',
+        'surface': '#131313',
+        'surface-dim': '#131313',
+        'surface-bright': '#393939',
+        'surface-container-lowest': '#0E0E0E',
+        'surface-container-low': '#1C1B1B',
+        'surface-container': '#201F1F',
+        'surface-container-high': '#2A2A2A',
+        'surface-container-highest': '#353534',
+        'on-surface': '#E5E2E1',
+        'surface-variant': '#404942',
+        'on-surface-variant': '#C0C9C0',
+        'outline': '#8A938B',
+        'outline-variant': '#404942',
+        'inverse-surface': '#E5E2E1',
+        'inverse-on-surface': '#313030',
+        'inverse-primary': '#2D6A48',
+        'shadow': '#000000',
+        'scrim': '#000000',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'DEFAULT': '12px',
+        'md': '16px',
+        'lg': '20px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '32px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'display': ['"Red Hat Text"', 'sans-serif'],
+        'headline': ['"Red Hat Text"', 'sans-serif'],
+        'title': ['"Red Hat Text"', 'sans-serif'],
+        'body': ['"Radio Canada Big"', 'sans-serif'],
+        'label': ['"Red Hat Text"', 'sans-serif'],
+        'mono': ['"Source Code Pro"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['40px', { lineHeight: '46px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-lg-mobile': ['28px', { lineHeight: '34px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['32px', { lineHeight: '38px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg-mobile': ['22px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '700' }],
+        'headline-sm': ['20px', { lineHeight: '26px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['16px', { lineHeight: '22px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'body-lg': ['16px', { lineHeight: '24px', letterSpacing: '0.15px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0.15px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.4px', fontWeight: '600' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '220ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Red+Hat+Text:wght@600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Radio+Canada+Big:wght@400;500;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Source+Code+Pro:wght@500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Ethiopic:wght@400;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }
+    [hidden] { display: none !important; }
+    body { font-family: 'Radio Canada Big', 'Noto Sans Ethiopic', sans-serif; }
+  </style>
+</head>
+<body class="bg-surface text-on-surface min-h-[884px] flex flex-col" data-stitch-vh="min-h-[884px]===min-h-screen">
+  <div class="w-full max-w-md mx-auto min-h-[884px] flex flex-col relative" data-stitch-vh="min-h-[884px]===min-h-screen">
+
+    <!-- Shared App Shell Header -->
+    <header class="sticky top-0 z-20 bg-surface/95 border-b border-outline-variant px-page-margin py-gutter-md flex items-center justify-between gap-gutter-sm">
+      <div class="flex items-center gap-gutter-sm">
+        <div class="w-9 h-9 rounded-sm bg-primary-container flex items-center justify-center">
+          <span class="material-symbols-outlined text-primary text-title-md">graphic_eq</span>
+        </div>
+        <div class="flex flex-col">
+          <span class="font-headline text-title-md text-on-surface" data-design-text-token="title-md">ነጋሪት AI</span>
+          <span class="font-label text-label-sm text-on-surface-variant" data-design-text-token="label-sm">Settings &amp; Localization</span>
+        </div>
+      </div>
+
+      <span data-component-id="badge-success" data-component-type="badge" data-component-variant="success" role="status" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-primary-container text-on-primary-container border border-primary/30">
+        <span class="material-symbols-outlined text-body-sm" aria-hidden="true">offline_pin</span>
+        <span class="font-label text-label-sm" data-design-text-token="label-sm">100% Offline</span>
+      </span>
+    </header>
+
+    <!-- Main Content -->
+    <main class="flex-1 px-page-margin py-gutter-lg pb-28 flex flex-col gap-gutter-lg">
+
+      <!-- Language Selector -->
+      <section class="flex flex-col gap-gutter-sm">
+        <h2 class="font-title text-title-md text-on-surface" data-design-text-token="title-md">የድምፅ ቋንቋ / Voice Language</h2>
+        <div class="grid grid-cols-2 gap-gutter-sm">
+          <button type="button" onclick="selectLang(this)" class="lang-btn p-gutter-md rounded-md bg-primary-container text-on-primary-container border border-primary/40 text-left font-label text-label-lg">
+            አማርኛ (Default)
+          </button>
+          <button type="button" onclick="selectLang(this)" class="lang-btn p-gutter-md rounded-md bg-surface-container text-on-surface border border-outline-variant text-left font-label text-label-lg">
+            English
+          </button>
+          <button type="button" onclick="selectLang(this)" class="lang-btn p-gutter-md rounded-md bg-surface-container text-on-surface-variant border border-outline-variant text-left font-label text-label-lg">
+            Afaan Oromo
+          </button>
+          <button type="button" onclick="selectLang(this)" class="lang-btn p-gutter-md rounded-md bg-surface-container text-on-surface-variant border border-outline-variant text-left font-label text-label-lg">
+            ትግርኛ / Tigrigna
+          </button>
+        </div>
+      </section>
+
+      <!-- Audio & VAD Controls -->
+      <section class="p-gutter-lg rounded-md bg-surface-container border border-outline-variant flex flex-col gap-gutter-md">
+        <div class="flex items-center justify-between">
+          <span class="font-title text-title-md text-on-surface" data-design-text-token="title-md">VAD Sensitivity Threshold</span>
+          <span id="vad-val" class="font-mono text-mono-sm text-primary tabular-nums" data-design-text-token="mono-sm">-32 dB</span>
+        </div>
+        <input type="range" min="-50" max="-10" value="-32" oninput="document.getElementById(&#39;vad-val&#39;).textContent = this.value + &#39; dB&#39;" class="w-full accent-primary">
+        <label data-component-id="toggle-description" data-component-type="toggle" data-component-variant="with-description" class="flex items-center justify-between gap-gutter-md pt-gutter-sm border-t border-outline-variant cursor-pointer">
+          <div class="flex flex-col">
+            <span class="font-title text-title-md text-on-surface" data-design-text-token="title-md">ትዕዛዝ ማረጋገጫ ድምፅ</span>
+            <span class="font-body text-body-sm text-on-surface-variant" data-design-text-token="body-sm">Voice Confirmation / Offline TTS Feedback</span>
+          </div>
+          <button type="button" role="switch" aria-checked="true" onclick="toggleSwitch(this)" class="relative inline-flex shrink-0 items-center w-12 h-7 rounded-full bg-primary p-1 transition-colors duration-state-change">
+            <span class="inline-block w-5 h-5 rounded-full bg-on-primary translate-x-5 transition-transform duration-state-change"></span>
+          </button>
+        </label>
+      </section>
+
+      <!-- Safety & Privacy -->
+      <section class="flex flex-col gap-gutter-sm">
+        <h2 class="font-title text-title-md text-on-surface" data-design-text-token="title-md">ደህንነት እና ግላዊነት / Safety &amp; Privacy</h2>
+
+        <label class="p-gutter-md rounded-md bg-surface-container border border-outline-variant flex items-center justify-between gap-gutter-md cursor-pointer">
+          <div class="flex flex-col">
+            <span class="font-title text-title-md text-on-surface" data-design-text-token="title-md">Always Ask Before Calling/Sending</span>
+            <span class="font-body text-body-sm text-on-surface-variant" data-design-text-token="body-sm">Show 5s confirmation card on high-impact actions</span>
+          </div>
+          <button type="button" role="switch" aria-checked="true" onclick="toggleSwitch(this)" class="relative inline-flex shrink-0 items-center w-12 h-7 rounded-full bg-primary p-1 transition-colors duration-state-change">
+            <span class="inline-block w-5 h-5 rounded-full bg-on-primary translate-x-5 transition-transform duration-state-change"></span>
+          </button>
+        </label>
+
+        <label class="p-gutter-md rounded-md bg-surface-container border border-outline-variant flex items-center justify-between gap-gutter-md cursor-pointer">
+          <div class="flex flex-col">
+            <span class="font-title text-title-md text-on-surface" data-design-text-token="title-md">Block Banking Apps from Voice Control</span>
+            <span class="font-body text-body-sm text-on-surface-variant" data-design-text-token="body-sm">Telebirr &amp; CBE safety gate</span>
+          </div>
+          <button type="button" role="switch" aria-checked="true" onclick="toggleSwitch(this)" class="relative inline-flex shrink-0 items-center w-12 h-7 rounded-full bg-primary p-1 transition-colors duration-state-change">
+            <span class="inline-block w-5 h-5 rounded-full bg-on-primary translate-x-5 transition-transform duration-state-change"></span>
+          </button>
+        </label>
+
+        <button id="btn-clear-history" type="button" onclick="clearHistory()" class="w-full min-h-[48px] px-gutter-lg py-gutter-sm rounded-full bg-error-container text-on-error-container font-label text-label-lg">
+          <span data-design-text-token="label-lg">Clear Local History</span>
+        </button>
+      </section>
+
+      <!-- Developer / Debug Info -->
+      <section class="p-gutter-lg rounded-md bg-surface-container-low border border-outline-variant flex flex-col gap-gutter-sm">
+        <span class="font-title text-title-md text-secondary" data-design-text-token="title-md">Engine Diagnostics</span>
+        <div class="flex items-center justify-between">
+          <span class="font-body text-body-sm text-on-surface-variant" data-design-text-token="body-sm">TinyASR Engine Status</span>
+          <span class="font-mono text-mono-sm text-primary" data-design-text-token="mono-sm">Active • INT4</span>
+        </div>
+        <div class="flex items-center justify-between">
+          <span class="font-body text-body-sm text-on-surface-variant" data-design-text-token="body-sm">Model RAM Usage</span>
+          <span class="font-mono text-mono-sm text-on-surface tabular-nums" data-design-text-token="mono-sm">~40 MB</span>
+        </div>
+        <div class="flex items-center justify-between">
+          <span class="font-body text-body-sm text-on-surface-variant" data-design-text-token="body-sm">NDK 16 KB Page Alignment</span>
+          <span class="font-mono text-mono-sm text-primary" data-design-text-token="mono-sm">16 KB Aligned • Pass</span>
+        </div>
+      </section>
+
+    </main>
+
+    <!-- Shared Bottom Navigation Bar -->
+    <nav class="fixed bottom-0 left-0 right-0 z-20 max-w-md mx-auto bg-surface-container-low border-t border-outline-variant px-gutter-sm py-gutter-sm grid grid-cols-4 gap-gutter-xs">
+      <a href="../dashboard/VoiceHub.html" class="flex flex-col items-center justify-center gap-gutter-xs min-h-[48px] rounded-md text-on-surface-variant hover:bg-surface-container">
+        <span class="material-symbols-outlined text-title-md">mic</span>
+        <span class="font-label text-label-sm" data-design-text-token="label-sm">Voice Hub</span>
+      </a>
+      <a href="../model-manager/ModelManager.html" class="flex flex-col items-center justify-center gap-gutter-xs min-h-[48px] rounded-md text-on-surface-variant hover:bg-surface-container">
+        <span class="material-symbols-outlined text-title-md">memory</span>
+        <span class="font-label text-label-sm" data-design-text-token="label-sm">Models</span>
+      </a>
+      <a href="../command-history/CommandHistory.html" class="flex flex-col items-center justify-center gap-gutter-xs min-h-[48px] rounded-md text-on-surface-variant hover:bg-surface-container">
+        <span class="material-symbols-outlined text-title-md">history</span>
+        <span class="font-label text-label-sm" data-design-text-token="label-sm">History</span>
+      </a>
+      <a href="../settings/Settings.html" class="flex flex-col items-center justify-center gap-gutter-xs min-h-[48px] rounded-md bg-primary-container text-on-primary-container">
+        <span class="material-symbols-outlined text-title-md" style="font-variation-settings: &#39;FILL&#39; 1;">settings</span>
+        <span class="font-label text-label-sm" data-design-text-token="label-sm">Settings</span>
+      </a>
+    </nav>
+
+  </div>
+
+  <script>
+    function selectLang(btn) {
+      document.querySelectorAll('.lang-btn').forEach(b => {
+        b.className = 'lang-btn p-gutter-md rounded-md bg-surface-container text-on-surface border border-outline-variant text-left font-label text-label-lg';
+      });
+      btn.className = 'lang-btn p-gutter-md rounded-md bg-primary-container text-on-primary-container border border-primary/40 text-left font-label text-label-lg';
+    }
+
+    function toggleSwitch(btn) {
+      const checked = btn.getAttribute('aria-checked') === 'true';
+      btn.setAttribute('aria-checked', String(!checked));
+      const thumb = btn.querySelector('span');
+      if (!checked) {
+        btn.className = 'relative inline-flex shrink-0 items-center w-12 h-7 rounded-full bg-primary p-1 transition-colors duration-state-change';
+        thumb.className = 'inline-block w-5 h-5 rounded-full bg-on-primary translate-x-5 transition-transform duration-state-change';
+      } else {
+        btn.className = 'relative inline-flex shrink-0 items-center w-12 h-7 rounded-full bg-surface-container-highest border border-outline p-1 transition-colors duration-state-change';
+        thumb.className = 'inline-block w-5 h-5 rounded-full bg-outline transition-transform duration-state-change';
+      }
+    }
+
+    function clearHistory() {
+      const btn = document.getElementById('btn-clear-history');
+      btn.innerHTML = '<span>Local History Cleared ✓</span>';
+      setTimeout(() => {
+        btn.innerHTML = '<span>Clear Local History</span>';
+      }, 2000);
+    }
+  </script>
+
+
+</body></html>

@@ -1,0 +1,364 @@
+<!DOCTYPE html><html lang="en" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Negarit AI — Command History</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'brand-green': '#0F5132',
+        'brand-green-deep': '#1B4332',
+        'brand-gold': '#D4A373',
+        'brand-ochre': '#F4A261',
+        'primary': '#95D4AC',
+        'on-primary': '#003920',
+        'primary-container': '#0F5132',
+        'on-primary-container': '#84C39B',
+        'secondary': '#F0BD8B',
+        'on-secondary': '#482904',
+        'secondary-container': '#65411A',
+        'on-secondary-container': '#E1AF7E',
+        'tertiary': '#FFB780',
+        'on-tertiary': '#4E2600',
+        'tertiary-container': '#6F3800',
+        'on-tertiary-container': '#F4A261',
+        'error': '#FFB4AB',
+        'on-error': '#690005',
+        'error-container': '#93000A',
+        'on-error-container': '#FFDAD6',
+        'background': '#131313',
+        'on-background': '#E5E2E1',
+        'surface': '#131313',
+        'surface-dim': '#131313',
+        'surface-bright': '#393939',
+        'surface-container-lowest': '#0E0E0E',
+        'surface-container-low': '#1C1B1B',
+        'surface-container': '#201F1F',
+        'surface-container-high': '#2A2A2A',
+        'surface-container-highest': '#353534',
+        'on-surface': '#E5E2E1',
+        'surface-variant': '#404942',
+        'on-surface-variant': '#C0C9C0',
+        'outline': '#8A938B',
+        'outline-variant': '#404942',
+        'inverse-surface': '#E5E2E1',
+        'inverse-on-surface': '#313030',
+        'inverse-primary': '#2D6A48',
+        'shadow': '#000000',
+        'scrim': '#000000',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'DEFAULT': '12px',
+        'md': '16px',
+        'lg': '20px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '32px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'display': ['"Red Hat Text"', 'sans-serif'],
+        'headline': ['"Red Hat Text"', 'sans-serif'],
+        'title': ['"Red Hat Text"', 'sans-serif'],
+        'body': ['"Radio Canada Big"', 'sans-serif'],
+        'label': ['"Red Hat Text"', 'sans-serif'],
+        'mono': ['"Source Code Pro"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['40px', { lineHeight: '46px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-lg-mobile': ['28px', { lineHeight: '34px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['32px', { lineHeight: '38px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg-mobile': ['22px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '700' }],
+        'headline-sm': ['20px', { lineHeight: '26px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['16px', { lineHeight: '22px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'body-lg': ['16px', { lineHeight: '24px', letterSpacing: '0.15px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0.15px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.4px', fontWeight: '600' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '220ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Red+Hat+Text:wght@600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Radio+Canada+Big:wght@400;500;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Source+Code+Pro:wght@500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Ethiopic:wght@400;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }
+    [hidden] { display: none !important; }
+    body { font-family: 'Radio Canada Big', 'Noto Sans Ethiopic', sans-serif; }
+  </style>
+</head>
+<body class="bg-surface text-on-surface min-h-[884px] flex flex-col" data-stitch-vh="min-h-[884px]===min-h-screen">
+  <div class="w-full max-w-md mx-auto min-h-[884px] flex flex-col relative" data-stitch-vh="min-h-[884px]===min-h-screen">
+
+    <!-- Shared App Shell Header -->
+    <header class="sticky top-0 z-20 bg-surface/95 border-b border-outline-variant px-page-margin py-gutter-md flex items-center justify-between gap-gutter-sm">
+      <div class="flex items-center gap-gutter-sm">
+        <div class="w-9 h-9 rounded-sm bg-primary-container flex items-center justify-center">
+          <span class="material-symbols-outlined text-primary text-title-md">graphic_eq</span>
+        </div>
+        <div class="flex flex-col">
+          <span class="font-headline text-title-md text-on-surface" data-design-text-token="title-md">ነጋሪት AI</span>
+          <span class="font-label text-label-sm text-on-surface-variant" data-design-text-token="label-sm">Command History</span>
+        </div>
+      </div>
+
+      <span data-component-id="badge-success" data-component-type="badge" data-component-variant="success" role="status" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-primary-container text-on-primary-container border border-primary/30">
+        <span class="material-symbols-outlined text-body-sm" aria-hidden="true">offline_pin</span>
+        <span class="font-label text-label-sm" data-design-text-token="label-sm">100% Offline</span>
+      </span>
+    </header>
+
+    <!-- Main Content -->
+    <main class="flex-1 px-page-margin py-gutter-lg pb-28 flex flex-col gap-gutter-md">
+
+      <!-- Search Bar -->
+      <div class="relative flex items-center">
+        <span class="material-symbols-outlined text-on-surface-variant absolute left-3">search</span>
+        <input id="history-search" type="search" oninput="filterHistory()" placeholder="ፈልግ / Search Amharic or English commands..." class="w-full pl-10 pr-gutter-md py-gutter-sm rounded-full bg-surface-container border border-outline-variant text-on-surface font-body text-body-md placeholder:text-on-surface-variant focus:border-primary focus:ring-primary">
+      </div>
+
+      <!-- Status Filter Chips -->
+      <div class="flex items-center gap-gutter-xs overflow-x-auto pb-gutter-xs">
+        <button type="button" onclick="setStatusFilter(&#39;ALL&#39;, this)" class="filter-chip px-gutter-md py-gutter-xs rounded-full bg-primary-container text-on-primary-container font-label text-label-sm border border-primary/30">All</button>
+        <button type="button" onclick="setStatusFilter(&#39;Executed&#39;, this)" class="filter-chip px-gutter-md py-gutter-xs rounded-full bg-surface-container text-on-surface-variant font-label text-label-sm border border-outline-variant">Executed</button>
+        <button type="button" onclick="setStatusFilter(&#39;Pending&#39;, this)" class="filter-chip px-gutter-md py-gutter-xs rounded-full bg-surface-container text-on-surface-variant font-label text-label-sm border border-outline-variant">Pending</button>
+        <button type="button" onclick="setStatusFilter(&#39;Aborted&#39;, this)" class="filter-chip px-gutter-md py-gutter-xs rounded-full bg-surface-container text-on-surface-variant font-label text-label-sm border border-outline-variant">Aborted</button>
+      </div>
+
+      <!-- Edit Transcript Inline Modal -->
+      <section id="edit-modal" hidden class="p-gutter-md rounded-md bg-surface-container-high border border-secondary flex flex-col gap-gutter-sm">
+        <span class="font-title text-title-md text-on-surface" data-design-text-token="title-md">Edit &amp; Re-run Transcript</span>
+        <input id="edit-input" type="text" class="w-full rounded-DEFAULT bg-surface-container-lowest border-outline-variant text-on-surface font-body text-body-md px-gutter-md py-gutter-sm">
+        <div class="flex justify-end gap-gutter-sm">
+          <button type="button" onclick="closeEdit()" class="px-gutter-md py-gutter-xs rounded-full bg-surface-container text-on-surface font-label text-label-sm">Cancel</button>
+          <button type="button" onclick="saveEdit()" class="px-gutter-md py-gutter-xs rounded-full bg-primary text-on-primary font-label text-label-sm">Save &amp; Retry</button>
+        </div>
+      </section>
+
+      <!-- History List -->
+      <div id="history-list" class="flex flex-col gap-gutter-sm">
+
+        <article class="history-item p-gutter-md rounded-md bg-surface-container border border-outline-variant flex flex-col gap-gutter-sm" data-status="Executed" data-text="ለአበበ ደውል Call Abebe">
+          <div class="flex items-start justify-between gap-gutter-sm">
+            <div class="flex items-start gap-gutter-md">
+              <div class="w-10 h-10 rounded-sm bg-primary-container flex items-center justify-center shrink-0">
+                <span class="material-symbols-outlined text-primary">call</span>
+              </div>
+              <div class="flex flex-col gap-gutter-xs">
+                <span class="transcript-title font-title text-title-md text-on-surface" data-design-text-token="title-md">ለአበበ ደውል</span>
+                <span class="font-body text-body-sm text-on-surface-variant" data-design-text-token="body-sm">Call Abebe • Dialer Intent</span>
+              </div>
+            </div>
+            <span class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-primary-container text-on-primary-container border border-primary/30 shrink-0">
+              <span class="font-label text-label-sm" data-design-text-token="label-sm">Executed</span>
+            </span>
+          </div>
+          <div class="flex items-center justify-between pt-gutter-xs border-t border-outline-variant">
+            <span class="font-mono text-mono-sm text-on-surface-variant tabular-nums" data-design-text-token="mono-sm">Today, 10:18 AM</span>
+            <div class="flex items-center gap-gutter-xs">
+              <button type="button" onclick="openEdit(this)" class="p-gutter-xs rounded-full text-on-surface-variant hover:bg-surface-container-high" aria-label="Edit transcript">
+                <span class="material-symbols-outlined text-title-md">edit</span>
+              </button>
+              <button type="button" onclick="retryItem(this)" class="p-gutter-xs rounded-full text-primary hover:bg-surface-container-high" aria-label="Retry command">
+                <span class="material-symbols-outlined text-title-md">refresh</span>
+              </button>
+            </div>
+          </div>
+        </article>
+
+        <article class="history-item p-gutter-md rounded-md bg-surface-container border border-outline-variant flex flex-col gap-gutter-sm" data-status="Pending" data-text="መልዕክት ለኤልሳ ላክ ሰላም ነው Text Elsa">
+          <div class="flex items-start justify-between gap-gutter-sm">
+            <div class="flex items-start gap-gutter-md">
+              <div class="w-10 h-10 rounded-sm bg-secondary-container flex items-center justify-center shrink-0">
+                <span class="material-symbols-outlined text-secondary">sms</span>
+              </div>
+              <div class="flex flex-col gap-gutter-xs">
+                <span class="transcript-title font-title text-title-md text-on-surface" data-design-text-token="title-md">መልዕክት ለኤልሳ ላክ፡ ሰላም ነው</span>
+                <span class="font-body text-body-sm text-on-surface-variant" data-design-text-token="body-sm">Draft SMS to Elsa</span>
+              </div>
+            </div>
+            <span class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-secondary-container text-on-secondary-container border border-secondary/30 shrink-0">
+              <span class="font-label text-label-sm" data-design-text-token="label-sm">Pending</span>
+            </span>
+          </div>
+          <div class="flex items-center justify-between pt-gutter-xs border-t border-outline-variant">
+            <span class="font-mono text-mono-sm text-on-surface-variant tabular-nums" data-design-text-token="mono-sm">Today, 09:42 AM</span>
+            <div class="flex items-center gap-gutter-xs">
+              <button type="button" onclick="openEdit(this)" class="p-gutter-xs rounded-full text-on-surface-variant hover:bg-surface-container-high" aria-label="Edit transcript">
+                <span class="material-symbols-outlined text-title-md">edit</span>
+              </button>
+              <button type="button" onclick="retryItem(this)" class="p-gutter-xs rounded-full text-primary hover:bg-surface-container-high" aria-label="Retry command">
+                <span class="material-symbols-outlined text-title-md">refresh</span>
+              </button>
+            </div>
+          </div>
+        </article>
+
+        <article class="history-item p-gutter-md rounded-md bg-surface-container border border-outline-variant flex flex-col gap-gutter-sm" data-status="Aborted" data-text="ቴሌብር ክፈት Open Telebirr">
+          <div class="flex items-start justify-between gap-gutter-sm">
+            <div class="flex items-start gap-gutter-md">
+              <div class="w-10 h-10 rounded-sm bg-error-container flex items-center justify-center shrink-0">
+                <span class="material-symbols-outlined text-on-error-container">account_balance_wallet</span>
+              </div>
+              <div class="flex flex-col gap-gutter-xs">
+                <span class="transcript-title font-title text-title-md text-on-surface" data-design-text-token="title-md">ቴሌብር ክፈት</span>
+                <span class="font-body text-body-sm text-on-surface-variant" data-design-text-token="body-sm">Open Telebirr • Blocked by Safety Gate</span>
+              </div>
+            </div>
+            <span class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-error-container text-on-error-container border border-error/30 shrink-0">
+              <span class="font-label text-label-sm" data-design-text-token="label-sm">Aborted</span>
+            </span>
+          </div>
+          <div class="flex items-center justify-between pt-gutter-xs border-t border-outline-variant">
+            <span class="font-mono text-mono-sm text-on-surface-variant tabular-nums" data-design-text-token="mono-sm">Yesterday, 06:15 PM</span>
+            <div class="flex items-center gap-gutter-xs">
+              <button type="button" onclick="openEdit(this)" class="p-gutter-xs rounded-full text-on-surface-variant hover:bg-surface-container-high" aria-label="Edit transcript">
+                <span class="material-symbols-outlined text-title-md">edit</span>
+              </button>
+              <button type="button" onclick="retryItem(this)" class="p-gutter-xs rounded-full text-primary hover:bg-surface-container-high" aria-label="Retry command">
+                <span class="material-symbols-outlined text-title-md">refresh</span>
+              </button>
+            </div>
+          </div>
+        </article>
+
+        <article class="history-item p-gutter-md rounded-md bg-surface-container border border-outline-variant flex flex-col gap-gutter-sm" data-status="Executed" data-text="ማንቂያ ሰዓት 12፡30 አድርግ Set Alarm">
+          <div class="flex items-start justify-between gap-gutter-sm">
+            <div class="flex items-start gap-gutter-md">
+              <div class="w-10 h-10 rounded-sm bg-primary-container flex items-center justify-center shrink-0">
+                <span class="material-symbols-outlined text-primary">alarm</span>
+              </div>
+              <div class="flex flex-col gap-gutter-xs">
+                <span class="transcript-title font-title text-title-md text-on-surface" data-design-text-token="title-md">ማንቂያ ሰዓት 12፡30 አድርግ</span>
+                <span class="font-body text-body-sm text-on-surface-variant" data-design-text-token="body-sm">Set Alarm for 6:30 AM</span>
+              </div>
+            </div>
+            <span class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-primary-container text-on-primary-container border border-primary/30 shrink-0">
+              <span class="font-label text-label-sm" data-design-text-token="label-sm">Executed</span>
+            </span>
+          </div>
+          <div class="flex items-center justify-between pt-gutter-xs border-t border-outline-variant">
+            <span class="font-mono text-mono-sm text-on-surface-variant tabular-nums" data-design-text-token="mono-sm">Yesterday, 09:00 PM</span>
+            <div class="flex items-center gap-gutter-xs">
+              <button type="button" onclick="openEdit(this)" class="p-gutter-xs rounded-full text-on-surface-variant hover:bg-surface-container-high" aria-label="Edit transcript">
+                <span class="material-symbols-outlined text-title-md">edit</span>
+              </button>
+              <button type="button" onclick="retryItem(this)" class="p-gutter-xs rounded-full text-primary hover:bg-surface-container-high" aria-label="Retry command">
+                <span class="material-symbols-outlined text-title-md">refresh</span>
+              </button>
+            </div>
+          </div>
+        </article>
+
+      </div>
+    </main>
+
+    <!-- Shared Bottom Navigation Bar -->
+    <nav class="fixed bottom-0 left-0 right-0 z-20 max-w-md mx-auto bg-surface-container-low border-t border-outline-variant px-gutter-sm py-gutter-sm grid grid-cols-4 gap-gutter-xs">
+      <a href="../dashboard/VoiceHub.html" class="flex flex-col items-center justify-center gap-gutter-xs min-h-[48px] rounded-md text-on-surface-variant hover:bg-surface-container">
+        <span class="material-symbols-outlined text-title-md">mic</span>
+        <span class="font-label text-label-sm" data-design-text-token="label-sm">Voice Hub</span>
+      </a>
+      <a href="../model-manager/ModelManager.html" class="flex flex-col items-center justify-center gap-gutter-xs min-h-[48px] rounded-md text-on-surface-variant hover:bg-surface-container">
+        <span class="material-symbols-outlined text-title-md">memory</span>
+        <span class="font-label text-label-sm" data-design-text-token="label-sm">Models</span>
+      </a>
+      <a href="../command-history/CommandHistory.html" class="flex flex-col items-center justify-center gap-gutter-xs min-h-[48px] rounded-md bg-primary-container text-on-primary-container">
+        <span class="material-symbols-outlined text-title-md" style="font-variation-settings: &#39;FILL&#39; 1;">history</span>
+        <span class="font-label text-label-sm" data-design-text-token="label-sm">History</span>
+      </a>
+      <a href="../settings/Settings.html" class="flex flex-col items-center justify-center gap-gutter-xs min-h-[48px] rounded-md text-on-surface-variant hover:bg-surface-container">
+        <span class="material-symbols-outlined text-title-md">settings</span>
+        <span class="font-label text-label-sm" data-design-text-token="label-sm">Settings</span>
+      </a>
+    </nav>
+
+  </div>
+
+  <script>
+    let activeStatus = 'ALL';
+    let editingTarget = null;
+
+    function setStatusFilter(status, btn) {
+      activeStatus = status;
+      document.querySelectorAll('.filter-chip').forEach(c => {
+        c.className = 'filter-chip px-gutter-md py-gutter-xs rounded-full bg-surface-container text-on-surface-variant font-label text-label-sm border border-outline-variant';
+      });
+      btn.className = 'filter-chip px-gutter-md py-gutter-xs rounded-full bg-primary-container text-on-primary-container font-label text-label-sm border border-primary/30';
+      filterHistory();
+    }
+
+    function filterHistory() {
+      const q = document.getElementById('history-search').value.toLowerCase();
+      document.querySelectorAll('.history-item').forEach(item => {
+        const matchesStatus = activeStatus === 'ALL' || item.dataset.status === activeStatus;
+        const matchesQuery = item.dataset.text.toLowerCase().includes(q);
+        item.hidden = !(matchesStatus && matchesQuery);
+      });
+    }
+
+    function openEdit(btn) {
+      const card = btn.closest('.history-item');
+      editingTarget = card.querySelector('.transcript-title');
+      document.getElementById('edit-input').value = editingTarget.textContent;
+      document.getElementById('edit-modal').hidden = false;
+    }
+
+    function closeEdit() {
+      document.getElementById('edit-modal').hidden = true;
+      editingTarget = null;
+    }
+
+    function saveEdit() {
+      if (editingTarget) {
+        editingTarget.textContent = document.getElementById('edit-input').value;
+      }
+      closeEdit();
+    }
+
+    function retryItem(btn) {
+      const card = btn.closest('.history-item');
+      const badge = card.querySelector('[data-design-text-token="label-sm"]');
+      badge.textContent = 'Retrying...';
+      setTimeout(() => {
+        badge.textContent = 'Executed';
+      }, 600);
+    }
+  </script>
+
+
+</body></html>

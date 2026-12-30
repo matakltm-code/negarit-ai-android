@@ -1,0 +1,42 @@
+package com.example
+
+import android.app.Application
+import com.example.data.local.HistoryRepository
+import com.example.data.local.NegaritDatabase
+import com.example.data.local.NegaritPreferencesRepository
+import com.example.engine.ActionExecutor
+import com.example.engine.AsrEngine
+import com.example.engine.AudioCaptureManager
+import com.example.engine.LocalRuleSlmPlanner
+import com.example.engine.ResumableModelDownloader
+import com.example.engine.SimulatedTinyAsrEngine
+import com.example.engine.SlmPlanner
+
+class AppContainer(application: Application) {
+    val database: NegaritDatabase = NegaritDatabase.getInstance(application)
+    val historyRepository: HistoryRepository = HistoryRepository(
+        commandDao = database.voiceCommandDao(),
+        noteDao = database.localNoteDao()
+    )
+    val preferencesRepository: NegaritPreferencesRepository = NegaritPreferencesRepository(application)
+    val downloader: ResumableModelDownloader = ResumableModelDownloader(application)
+    val audioCaptureManager: AudioCaptureManager = AudioCaptureManager(application)
+    val asrEngine: AsrEngine = SimulatedTinyAsrEngine()
+    val slmPlanner: SlmPlanner = LocalRuleSlmPlanner()
+    val actionExecutor: ActionExecutor = ActionExecutor(application)
+}
+
+class NegaritApplication : Application() {
+    lateinit var container: AppContainer
+        private set
+
+    override fun onCreate() {
+        super.onCreate()
+        container = AppContainer(this)
+    }
+
+    override fun onTerminate() {
+        container.actionExecutor.shutdown()
+        super.onTerminate()
+    }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Negarit AI",
+  "description": "100% offline bilingual Amharic and English voice assistant for Android with local ASR, deterministic intent planning, resumable model downloads, and safety-gated actions.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

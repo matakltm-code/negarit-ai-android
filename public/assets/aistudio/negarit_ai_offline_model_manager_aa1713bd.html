@@ -1,0 +1,361 @@
+<!DOCTYPE html><html lang="en" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Negarit AI — Offline Model Manager</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'brand-green': '#0F5132',
+        'brand-green-deep': '#1B4332',
+        'brand-gold': '#D4A373',
+        'brand-ochre': '#F4A261',
+        'primary': '#95D4AC',
+        'on-primary': '#003920',
+        'primary-container': '#0F5132',
+        'on-primary-container': '#84C39B',
+        'secondary': '#F0BD8B',
+        'on-secondary': '#482904',
+        'secondary-container': '#65411A',
+        'on-secondary-container': '#E1AF7E',
+        'tertiary': '#FFB780',
+        'on-tertiary': '#4E2600',
+        'tertiary-container': '#6F3800',
+        'on-tertiary-container': '#F4A261',
+        'error': '#FFB4AB',
+        'on-error': '#690005',
+        'error-container': '#93000A',
+        'on-error-container': '#FFDAD6',
+        'background': '#131313',
+        'on-background': '#E5E2E1',
+        'surface': '#131313',
+        'surface-dim': '#131313',
+        'surface-bright': '#393939',
+        'surface-container-lowest': '#0E0E0E',
+        'surface-container-low': '#1C1B1B',
+        'surface-container': '#201F1F',
+        'surface-container-high': '#2A2A2A',
+        'surface-container-highest': '#353534',
+        'on-surface': '#E5E2E1',
+        'surface-variant': '#404942',
+        'on-surface-variant': '#C0C9C0',
+        'outline': '#8A938B',
+        'outline-variant': '#404942',
+        'inverse-surface': '#E5E2E1',
+        'inverse-on-surface': '#313030',
+        'inverse-primary': '#2D6A48',
+        'shadow': '#000000',
+        'scrim': '#000000',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'DEFAULT': '12px',
+        'md': '16px',
+        'lg': '20px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '32px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'display': ['"Red Hat Text"', 'sans-serif'],
+        'headline': ['"Red Hat Text"', 'sans-serif'],
+        'title': ['"Red Hat Text"', 'sans-serif'],
+        'body': ['"Radio Canada Big"', 'sans-serif'],
+        'label': ['"Red Hat Text"', 'sans-serif'],
+        'mono': ['"Source Code Pro"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['40px', { lineHeight: '46px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-lg-mobile': ['28px', { lineHeight: '34px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['32px', { lineHeight: '38px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg-mobile': ['22px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '700' }],
+        'headline-sm': ['20px', { lineHeight: '26px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['16px', { lineHeight: '22px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'body-lg': ['16px', { lineHeight: '24px', letterSpacing: '0.15px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0.15px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.4px', fontWeight: '600' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '220ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Red+Hat+Text:wght@600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Radio+Canada+Big:wght@400;500;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Source+Code+Pro:wght@500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Ethiopic:wght@400;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }
+    [hidden] { display: none !important; }
+    body { font-family: 'Radio Canada Big', 'Noto Sans Ethiopic', sans-serif; }
+  </style>
+</head>
+<body class="bg-surface text-on-surface min-h-[884px] flex flex-col" data-stitch-vh="min-h-[884px]===min-h-screen">
+  <div class="w-full max-w-md mx-auto min-h-[884px] flex flex-col relative" data-stitch-vh="min-h-[884px]===min-h-screen">
+
+    <!-- Shared App Shell Header -->
+    <header class="sticky top-0 z-20 bg-surface/95 border-b border-outline-variant px-page-margin py-gutter-md flex items-center justify-between gap-gutter-sm">
+      <div class="flex items-center gap-gutter-sm">
+        <div class="w-9 h-9 rounded-sm bg-primary-container flex items-center justify-center">
+          <span class="material-symbols-outlined text-primary text-title-md">graphic_eq</span>
+        </div>
+        <div class="flex flex-col">
+          <span class="font-headline text-title-md text-on-surface" data-design-text-token="title-md">ነጋሪት AI</span>
+          <span class="font-label text-label-sm text-on-surface-variant" data-design-text-token="label-sm">Offline Model Manager</span>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-gutter-xs">
+        <span data-component-id="badge-success" data-component-type="badge" data-component-variant="success" role="status" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-primary-container text-on-primary-container border border-primary/30">
+          <span class="material-symbols-outlined text-body-sm" aria-hidden="true">offline_pin</span>
+          <span class="font-label text-label-sm" data-design-text-token="label-sm">100% Offline</span>
+        </span>
+      </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="flex-1 px-page-margin py-gutter-lg pb-28 flex flex-col gap-gutter-lg">
+
+      <!-- Storage Overview Header -->
+      <section class="p-gutter-lg rounded-md bg-surface-container border border-outline-variant flex flex-col gap-gutter-sm">
+        <div class="flex items-center justify-between">
+          <span class="font-title text-title-md text-on-surface" data-design-text-token="title-md">የመሳሪያ ማከማቻ / Device Storage</span>
+          <span class="font-mono text-mono-sm text-primary tabular-nums" data-design-text-token="mono-sm">14.2 GB Free</span>
+        </div>
+        <div class="w-full h-2.5 rounded-full bg-surface-container-lowest overflow-hidden">
+          <div class="h-full bg-primary rounded-full" style="width: 18%;"></div>
+        </div>
+        <div class="flex items-center justify-between">
+          <span class="font-body text-body-sm text-on-surface-variant" data-design-text-token="body-sm">Negarit AI Footprint</span>
+          <span id="footprint-stat" class="font-mono text-mono-sm text-on-surface tabular-nums" data-design-text-token="mono-sm">35 MB / 275 MB</span>
+        </div>
+      </section>
+
+      <!-- Speech Recognition Models Section -->
+      <section class="flex flex-col gap-gutter-md">
+        <h2 class="font-title text-title-md text-on-surface" data-design-text-token="title-md">
+          የድምፅ ሞዴሎች / Speech Recognition Models
+        </h2>
+
+        <!-- Amharic TinyASR (Ready) -->
+        <article class="p-gutter-lg rounded-md bg-surface-container border border-primary/40 flex flex-col gap-gutter-md">
+          <div class="flex items-start justify-between gap-gutter-sm">
+            <div class="flex flex-col gap-gutter-xs">
+              <span class="font-title text-title-md text-on-surface" data-design-text-token="title-md">Amharic / አማርኛ</span>
+              <span class="font-mono text-mono-sm text-on-surface-variant" data-design-text-token="mono-sm">TinyASR INT4 • 35 MB</span>
+            </div>
+            <span class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-primary-container text-on-primary-container border border-primary/30">
+              <span class="material-symbols-outlined text-body-sm" aria-hidden="true">check_circle</span>
+              <span class="font-label text-label-sm" data-design-text-token="label-sm">የወረደ / Ready</span>
+            </span>
+          </div>
+
+          <div class="flex items-center justify-between gap-gutter-sm">
+            <span id="asr-test-result" class="font-body text-body-sm text-on-surface-variant" data-design-text-token="body-sm">
+              Latency: ~42ms • NDK 16KB OK
+            </span>
+            <button type="button" onclick="runAsrTest()" class="min-h-[40px] px-gutter-lg py-gutter-xs rounded-full bg-surface-container-high text-on-surface border border-outline-variant font-label text-label-lg">
+              <span data-design-text-token="label-lg">Test Model</span>
+            </button>
+          </div>
+        </article>
+
+        <!-- Afaan Oromo & Tigrigna (Coming Soon) -->
+        <div class="grid grid-cols-1 gap-gutter-sm">
+          <article class="p-gutter-md rounded-md bg-surface-container-low border border-outline-variant flex items-center justify-between gap-gutter-sm">
+            <div class="flex flex-col gap-gutter-xs">
+              <span class="font-title text-title-md text-on-surface" data-design-text-token="title-md">Afaan Oromo / ኦሮምኛ</span>
+              <span class="font-mono text-mono-sm text-on-surface-variant" data-design-text-token="mono-sm">Zipformer • 42 MB</span>
+            </div>
+            <span class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-secondary-container text-on-secondary-container border border-secondary/30">
+              <span class="font-label text-label-sm" data-design-text-token="label-sm">በቅርቡ / Coming Soon</span>
+            </span>
+          </article>
+
+          <article class="p-gutter-md rounded-md bg-surface-container-low border border-outline-variant flex items-center justify-between gap-gutter-sm">
+            <div class="flex flex-col gap-gutter-xs">
+              <span class="font-title text-title-md text-on-surface" data-design-text-token="title-md">Tigrigna / ትግርኛ</span>
+              <span class="font-mono text-mono-sm text-on-surface-variant" data-design-text-token="mono-sm">Zipformer • 38 MB</span>
+            </div>
+            <span class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-secondary-container text-on-secondary-container border border-secondary/30">
+              <span class="font-label text-label-sm" data-design-text-token="label-sm">በቅርቡ / Coming Soon</span>
+            </span>
+          </article>
+        </div>
+      </section>
+
+      <!-- Offline Intent SLM Section -->
+      <section class="flex flex-col gap-gutter-md">
+        <h2 class="font-title text-title-md text-on-surface" data-design-text-token="title-md">
+          አስተዋይ ረዳት ሞዴል / Offline Intent SLM
+        </h2>
+
+        <article class="p-gutter-lg rounded-md bg-surface-container border border-outline-variant flex flex-col gap-gutter-md">
+          <div class="flex items-start justify-between gap-gutter-sm">
+            <div class="flex flex-col gap-gutter-xs">
+              <span class="font-title text-title-md text-on-surface" data-design-text-token="title-md">Gemma 3 270M Compact</span>
+              <span class="font-mono text-mono-sm text-on-surface-variant" data-design-text-token="mono-sm">.tflite • 240 MB • Tier 2 SLM</span>
+            </div>
+            <span id="slm-sha-badge" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-surface-container-high text-on-surface-variant border border-outline-variant">
+              <span class="material-symbols-outlined text-body-sm" aria-hidden="true">verified_user</span>
+              <span id="slm-sha-text" class="font-label text-label-sm" data-design-text-token="label-sm">SHA-256 Pending</span>
+            </span>
+          </div>
+
+          <!-- Progress Bar -->
+          <div class="flex flex-col gap-gutter-xs">
+            <div class="w-full h-2.5 rounded-full bg-surface-container-lowest overflow-hidden">
+              <div id="slm-progress-bar" class="h-full bg-secondary rounded-full transition-all duration-100" style="width: 62%;"></div>
+            </div>
+            <div class="flex items-center justify-between">
+              <span id="slm-progress-text" class="font-mono text-mono-sm text-on-surface-variant tabular-nums" data-design-text-token="mono-sm">148.8 / 240 MB (62%)</span>
+              <span id="slm-speed-text" class="font-mono text-mono-sm text-secondary tabular-nums" data-design-text-token="mono-sm">Paused • 0.0 MB/s</span>
+            </div>
+          </div>
+
+          <!-- Controls & Wi-Fi Toggle -->
+          <div class="flex items-center justify-between gap-gutter-sm pt-gutter-xs border-t border-outline-variant">
+            <label class="flex items-center gap-gutter-sm cursor-pointer">
+              <input id="wifi-only-chk" type="checkbox" checked class="rounded bg-surface-container-highest border-outline text-primary focus:ring-primary">
+              <span class="font-body text-body-sm text-on-surface-variant" data-design-text-token="body-sm">Download via Wi-Fi only</span>
+            </label>
+            <button id="btn-slm-download" type="button" onclick="toggleSlmDownload()" class="min-h-[40px] px-gutter-lg py-gutter-xs rounded-full bg-primary text-on-primary font-label text-label-lg">
+              <span data-design-text-token="label-lg">Resume</span>
+            </button>
+          </div>
+        </article>
+
+        <!-- Local Prompt Extraction Test Playground -->
+        <article class="p-gutter-lg rounded-md bg-surface-container-low border border-outline-variant flex flex-col gap-gutter-sm">
+          <span class="font-title text-title-md text-on-surface" data-design-text-token="title-md">Local Intent Playground</span>
+          <div class="flex gap-gutter-sm">
+            <input id="playground-input" type="text" value="መልዕክት ለኤልሳ ላክ፡ ሰላም ነው" class="flex-1 rounded-DEFAULT bg-surface-container-highest border-outline-variant text-on-surface font-body text-body-md px-gutter-md py-gutter-sm focus:border-primary focus:ring-primary">
+            <button type="button" onclick="runIntentPlayground()" class="min-h-[40px] px-gutter-md py-gutter-sm rounded-DEFAULT bg-primary-container text-on-primary-container font-label text-label-lg">
+              <span data-design-text-token="label-lg">Parse</span>
+            </button>
+          </div>
+          <pre id="playground-output" class="p-gutter-sm rounded-sm bg-surface-container-lowest text-primary font-mono text-mono-sm overflow-x-auto">{ &#34;intent&#34;: &#34;SEND_SMS&#34;, &#34;contact&#34;: &#34;Elsa&#34;, &#34;body&#34;: &#34;ሰላም ነው&#34;, &#34;tier&#34;: 1 }</pre>
+        </article>
+      </section>
+    </main>
+
+    <!-- Shared Bottom Navigation Bar -->
+    <nav class="fixed bottom-0 left-0 right-0 z-20 max-w-md mx-auto bg-surface-container-low border-t border-outline-variant px-gutter-sm py-gutter-sm grid grid-cols-4 gap-gutter-xs">
+      <a href="../dashboard/VoiceHub.html" class="flex flex-col items-center justify-center gap-gutter-xs min-h-[48px] rounded-md text-on-surface-variant hover:bg-surface-container">
+        <span class="material-symbols-outlined text-title-md">mic</span>
+        <span class="font-label text-label-sm" data-design-text-token="label-sm">Voice Hub</span>
+      </a>
+      <a href="../model-manager/ModelManager.html" class="flex flex-col items-center justify-center gap-gutter-xs min-h-[48px] rounded-md bg-primary-container text-on-primary-container">
+        <span class="material-symbols-outlined text-title-md" style="font-variation-settings: &#39;FILL&#39; 1;">memory</span>
+        <span class="font-label text-label-sm" data-design-text-token="label-sm">Models</span>
+      </a>
+      <a href="../command-history/CommandHistory.html" class="flex flex-col items-center justify-center gap-gutter-xs min-h-[48px] rounded-md text-on-surface-variant hover:bg-surface-container">
+        <span class="material-symbols-outlined text-title-md">history</span>
+        <span class="font-label text-label-sm" data-design-text-token="label-sm">History</span>
+      </a>
+      <a href="../settings/Settings.html" class="flex flex-col items-center justify-center gap-gutter-xs min-h-[48px] rounded-md text-on-surface-variant hover:bg-surface-container">
+        <span class="material-symbols-outlined text-title-md">settings</span>
+        <span class="font-label text-label-sm" data-design-text-token="label-sm">Settings</span>
+      </a>
+    </nav>
+
+  </div>
+
+  <script>
+    let slmProgress = 62;
+    let slmDownloading = false;
+    let slmTimer = null;
+
+    function runAsrTest() {
+      const el = document.getElementById('asr-test-result');
+      el.textContent = 'Testing TinyASR INT4...';
+      setTimeout(() => {
+        el.textContent = 'Verified: 38ms inference • "ሰላም" (99.1% conf)';
+      }, 600);
+    }
+
+    function toggleSlmDownload() {
+      const btn = document.getElementById('btn-slm-download');
+      const speed = document.getElementById('slm-speed-text');
+      const shaBadge = document.getElementById('slm-sha-badge');
+      const shaText = document.getElementById('slm-sha-text');
+
+      if (slmProgress >= 100) return;
+
+      if (slmDownloading) {
+        slmDownloading = false;
+        clearInterval(slmTimer);
+        btn.innerHTML = '<span>Resume</span>';
+        speed.textContent = 'Paused • 0.0 MB/s';
+      } else {
+        slmDownloading = true;
+        btn.innerHTML = '<span>Pause</span>';
+        speed.textContent = '3.2 MB/s';
+        slmTimer = setInterval(() => {
+          slmProgress = Math.min(100, slmProgress + 4);
+          const mb = ((slmProgress / 100) * 240).toFixed(1);
+          document.getElementById('slm-progress-bar').style.width = slmProgress + '%';
+          document.getElementById('slm-progress-text').textContent = mb + ' / 240 MB (' + slmProgress + '%)';
+
+          if (slmProgress >= 100) {
+            clearInterval(slmTimer);
+            slmDownloading = false;
+            btn.innerHTML = '<span>Ready ✓</span>';
+            btn.className = 'min-h-[40px] px-gutter-lg py-gutter-xs rounded-full bg-surface-container-high text-primary border border-primary/30 font-label text-label-lg';
+            speed.textContent = 'Complete';
+            shaBadge.className = 'inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-primary-container text-on-primary-container border border-primary/30';
+            shaText.textContent = 'SHA-256 Verified';
+            document.getElementById('footprint-stat').textContent = '275 MB / 275 MB';
+          }
+        }, 250);
+      }
+    }
+
+    function runIntentPlayground() {
+      const val = document.getElementById('playground-input').value.trim();
+      const out = document.getElementById('playground-output');
+      if (val.includes('ደውል') || val.toLowerCase().includes('call')) {
+        out.textContent = '{ "intent": "DIAL_CONTACT", "target": "Abebe", "tier": 1 }';
+      } else if (val.includes('ቴሌብር') || val.toLowerCase().includes('telebirr')) {
+        out.textContent = '{ "intent": "LAUNCH_APP", "package": "cn.tydic.ethiopay", "safetyGate": true }';
+      } else if (val.includes('ፍላሽ') || val.toLowerCase().includes('flash')) {
+        out.textContent = '{ "intent": "TOGGLE_TORCH", "state": "ON", "tier": 1 }';
+      } else {
+        out.textContent = '{ "intent": "SEND_SMS", "contact": "Elsa", "body": "ሰላም ነው", "tier": 1 }';
+      }
+    }
+  </script>
+
+
+</body></html>

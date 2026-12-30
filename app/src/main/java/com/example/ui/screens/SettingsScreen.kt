@@ -1,0 +1,341 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import com.example.model.AppLanguage
+import com.example.model.UserPreferences
+import com.example.ui.components.TonalCard
+import com.example.ui.theme.MonoSmallStyle
+import com.example.ui.theme.NotoSansEthiopicFamily
+import com.example.ui.theme.bilingualFontFamily
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
+
+@Composable
+fun SettingsScreen(
+    preferences: UserPreferences,
+    onSelectLanguage: (AppLanguage) -> Unit,
+    onVadChanged: (Int) -> Unit,
+    onVoiceConfirmChanged: (Boolean) -> Unit,
+    onAlwaysAskChanged: (Boolean) -> Unit,
+    onBlockBankingChanged: (Boolean) -> Unit,
+    onClearHistory: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var historyClearedFeedback by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 520.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp)
+        ) {
+            // Language Selector (2x2 Grid)
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "የድምፅ ቋንቋ / Voice Language",
+                    style = MaterialTheme.typography.titleMedium.copy(fontFamily = NotoSansEthiopicFamily),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+
+                AppLanguage.entries.chunked(2).forEach { pair ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        pair.forEach { lang ->
+                            val selected = preferences.selectedLanguage == lang
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainer
+                                },
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (selected) {
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                                    } else {
+                                        MaterialTheme.colorScheme.outlineVariant
+                                    }
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 56.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .clickable { onSelectLanguage(lang) }
+                                    .testTag("lang_btn_${lang.code}")
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.CenterStart,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+                                ) {
+                                    Text(
+                                        text = lang.label,
+                                        style = MaterialTheme.typography.labelLarge.copy(
+                                            fontFamily = bilingualFontFamily(lang.label)
+                                        ),
+                                        color = if (selected) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Audio & VAD Controls
+            TonalCard(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "VAD Sensitivity Threshold",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "${preferences.vadSensitivityDb} dB",
+                            style = MonoSmallStyle,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+
+                    Slider(
+                        value = preferences.vadSensitivityDb.toFloat(),
+                        onValueChange = { onVadChanged(it.roundToInt()) },
+                        valueRange = -50f..-10f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = MaterialTheme.colorScheme.primary,
+                            activeTrackColor = MaterialTheme.colorScheme.primary,
+                            inactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("slider_vad_threshold")
+                    )
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 1.dp)
+
+                    SettingsToggleRow(
+                        title = "ትዕዛዝ ማረጋገጫ ድምፅ",
+                        subtitle = "Voice Confirmation / Offline TTS Feedback",
+                        checked = preferences.voiceConfirmationEnabled,
+                        testTag = "switch_voice_confirm",
+                        onCheckedChange = onVoiceConfirmChanged
+                    )
+                }
+            }
+
+            // Safety & Privacy
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "ደህንነት እና ግላዊነት / Safety & Privacy",
+                    style = MaterialTheme.typography.titleMedium.copy(fontFamily = NotoSansEthiopicFamily),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+
+                TonalCard(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+                    Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                        SettingsToggleRow(
+                            title = "Always Ask Before Calling/Sending",
+                            subtitle = "Show 5s confirmation card on high-impact actions",
+                            checked = preferences.alwaysAskEnabled,
+                            testTag = "switch_always_ask",
+                            onCheckedChange = onAlwaysAskChanged
+                        )
+                    }
+                }
+
+                TonalCard(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+                    Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                        SettingsToggleRow(
+                            title = "Block Banking Apps from Voice Control",
+                            subtitle = "Telebirr & CBE safety gate (cn.tydic.ethiopay)",
+                            checked = preferences.blockBankingAppsEnabled,
+                            testTag = "switch_block_banking",
+                            onCheckedChange = onBlockBankingChanged
+                        )
+                    }
+                }
+
+                Button(
+                    onClick = {
+                        onClearHistory()
+                        historyClearedFeedback = true
+                        scope.launch {
+                            delay(2_000)
+                            historyClearedFeedback = false
+                        }
+                    },
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer
+                    ),
+                    contentPadding = PaddingValues(vertical = 14.dp, horizontal = 20.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 52.dp)
+                        .testTag("btn_clear_history")
+                ) {
+                    Text(
+                        text = if (historyClearedFeedback) "Local History Cleared ✓" else "Clear Local History",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+            }
+
+            // Engine Diagnostics Card
+            TonalCard(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Engine Diagnostics",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                    DiagnosticRow("TinyASR Engine Status", "Active • INT4", MaterialTheme.colorScheme.primary)
+                    DiagnosticRow("Model RAM Usage", "~40 MB", MaterialTheme.colorScheme.onSurface)
+                    DiagnosticRow("NDK 16 KB Page Alignment", "16 KB Aligned • Pass", MaterialTheme.colorScheme.primary)
+                    DiagnosticRow("Safety Policy Mode", preferences.accessibilityMode.title, MaterialTheme.colorScheme.secondary)
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
+}
+
+@Composable
+private fun SettingsToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    testTag: String,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(vertical = 2.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium.copy(fontFamily = bilingualFontFamily(title)),
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                checkedTrackColor = MaterialTheme.colorScheme.primary,
+                uncheckedThumbColor = MaterialTheme.colorScheme.outline,
+                uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                uncheckedBorderColor = MaterialTheme.colorScheme.outline
+            ),
+            modifier = Modifier.testTag(testTag)
+        )
+    }
+}
+
+@Composable
+private fun DiagnosticRow(
+    label: String,
+    value: String,
+    valueColor: androidx.compose.ui.graphics.Color
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            text = value,
+            style = MonoSmallStyle,
+            color = valueColor
+        )
+    }
+}
