@@ -66,20 +66,21 @@ jobs:
       previous_tag: ${{ steps.meta.outputs.previous_tag }}
       signed: ${{ steps.signing.outputs.signed }}
     steps:
-      - name: Check release signing secrets
+      - name: Validate release signing secrets
         id: signing
         env:
           EVENT_NAME: ${{ github.event_name }}
           ALLOW_UNSIGNED: ${{ inputs.allow_unsigned || false }}
-          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || secrets.ANDROID_KEYALIAS }}
-          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          S_B64=$([ -n "${KEYSTORE_B64}" ] && echo "✅ set" || echo "❌ missing")
-          S_PASS=$([ -n "${KEYSTORE_PASS}" ] && echo "✅ set" || echo "❌ missing")
-          S_ALIAS=$([ -n "${KEY_ALIAS}" ] && echo "✅ set" || echo "❌ missing")
-          S_KPASS=$([ -n "${KEY_PASS}" ] && echo "✅ set" || echo "❌ missing")
+          set -euo pipefail
+          S_B64=$([ -n "${ANDROID_KEYSTORE_BASE64}" ] && echo "✅ set" || echo "❌ missing")
+          S_PASS=$([ -n "${ANDROID_KEYSTORE_PASSWORD}" ] && echo "✅ set" || echo "❌ missing")
+          S_ALIAS=$([ -n "${ANDROID_KEY_ALIAS}" ] && echo "✅ set" || echo "❌ missing")
+          S_KPASS=$([ -n "${ANDROID_KEY_PASSWORD}" ] && echo "✅ set" || echo "❌ missing")
 
           {
             echo "### Release Signing Secrets Check"
@@ -87,26 +88,26 @@ jobs:
             echo "| --- | --- |"
             echo "| \`ANDROID_KEYSTORE_BASE64\` | ${S_B64} |"
             echo "| \`ANDROID_KEYSTORE_PASSWORD\` | ${S_PASS} |"
-            echo "| \`ANDROID_KEY_ALIAS\` / \`ANDROID_KEYALIAS\` | ${S_ALIAS} |"
+            echo "| \`ANDROID_KEY_ALIAS\` | ${S_ALIAS} |"
             echo "| \`ANDROID_KEY_PASSWORD\` | ${S_KPASS} |"
             echo ""
           } >> "${GITHUB_STEP_SUMMARY}"
 
           MISSING=""
-          [ -z "${KEYSTORE_B64}" ] && MISSING="${MISSING} ANDROID_KEYSTORE_BASE64"
-          [ -z "${KEYSTORE_PASS}" ] && MISSING="${MISSING} ANDROID_KEYSTORE_PASSWORD"
-          [ -z "${KEY_ALIAS}" ] && MISSING="${MISSING} ANDROID_KEY_ALIAS/ANDROID_KEYALIAS"
-          [ -z "${KEY_PASS}" ] && MISSING="${MISSING} ANDROID_KEY_PASSWORD"
+          [ -z "${ANDROID_KEYSTORE_BASE64}" ] && MISSING="${MISSING} ANDROID_KEYSTORE_BASE64"
+          [ -z "${ANDROID_KEYSTORE_PASSWORD}" ] && MISSING="${MISSING} ANDROID_KEYSTORE_PASSWORD"
+          [ -z "${ANDROID_KEY_ALIAS}" ] && MISSING="${MISSING} ANDROID_KEY_ALIAS"
+          [ -z "${ANDROID_KEY_PASSWORD}" ] && MISSING="${MISSING} ANDROID_KEY_PASSWORD"
 
           if [ -z "${MISSING}" ]; then
             echo "signed=true" >> "${GITHUB_OUTPUT}"
-            echo "PASS: All 4 release signing secrets are present."
+            echo "PASS: All 4 release signing secrets are configured."
           elif [ "${EVENT_NAME}" = "workflow_dispatch" ] && [ "${ALLOW_UNSIGNED}" = "true" ]; then
             echo "signed=false" >> "${GITHUB_OUTPUT}"
-            echo "::warning::Missing signing secrets (${MISSING}). Proceeding with explicitly allowed UNSIGNED test build."
+            echo "::warning::Missing signing secret(s):${MISSING}. Proceeding with explicitly allowed UNSIGNED test build."
           else
-            echo "::error::Release aborted — missing required GitHub Actions secrets:${MISSING}"
-            echo "Add them under Settings -> Secrets and variables -> Actions, or re-run manually with allow_unsigned=true."
+            echo "::error::Release aborted — missing required GitHub Actions signing secret(s):${MISSING}"
+            echo "Add all 4 repository secrets under Settings -> Secrets and variables -> Actions, or re-run manually with allow_unsigned=true."
             exit 1
           fi
 
@@ -299,7 +300,6 @@ jobs:
         env:
           VERSION_NAME: ${{ needs.preflight.outputs.version }}
           VERSION_CODE: ${{ needs.preflight.outputs.version_code }}
-          IS_SIGNED: ${{ needs.preflight.outputs.signed }}
         run: |
           python3 - <<'EOF'
           import os, pathlib, re, sys
@@ -308,24 +308,12 @@ jobs:
           text = gradle_file.read_text(encoding="utf-8")
           new_code = os.environ["VERSION_CODE"]
           new_name = os.environ["VERSION_NAME"]
-          is_signed = os.environ["IS_SIGNED"] == "true"
 
           updated, c1 = re.subn(r'versionCode\s*=\s*\d+', f'versionCode = {new_code}', text, count=1)
           updated, c2 = re.subn(r'versionName\s*=\s*"[^"]+"', f'versionName = "{new_name}"', updated, count=1)
           if c1 != 1 or c2 != 1:
               print("::error::Failed to update versionCode/versionName in app/build.gradle.kts")
               sys.exit(1)
-
-          if not is_signed:
-              updated, c3 = re.subn(
-                  r'signingConfig\s*=\s*signingConfigs\.getByName\("release"\)',
-                  'signingConfig = null',
-                  updated,
-                  count=1
-              )
-              if c3 != 1:
-                  print("::error::Could not strip release signingConfig for unsigned test build")
-                  sys.exit(1)
 
           gradle_file.write_text(updated, encoding="utf-8")
           print(f"Stamped app/build.gradle.kts -> versionCode={new_code}, versionName={new_name}")
@@ -336,41 +324,42 @@ jobs:
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || secrets.ANDROID_KEYALIAS }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: |
-          KEYSTORE_FILE="${RUNNER_TEMP}/release-upload.jks"
-          printf '%s' "${ANDROID_KEYSTORE_BASE64}" | base64 --decode > "${KEYSTORE_FILE}"
+          set -euo pipefail
+          KEYSTORE_FILE="${RUNNER_TEMP}/negarit-release.jks"
+          printf '%s' "${ANDROID_KEYSTORE_BASE64}" | tr -d '\n\r' | base64 -d > "${KEYSTORE_FILE}"
+          chmod 600 "${KEYSTORE_FILE}"
+          if [ ! -s "${KEYSTORE_FILE}" ]; then
+            echo "::error::Decoded keystore file ${KEYSTORE_FILE} is empty."
+            exit 1
+          fi
           keytool -list -keystore "${KEYSTORE_FILE}" \
-            -storepass "${ANDROID_KEYSTORE_PASSWORD}" -alias "${KEY_ALIAS}" > /dev/null
-          echo "PASS: Release keystore decoded and alias verified."
+            -storepass "${ANDROID_KEYSTORE_PASSWORD}" \
+            -alias "${ANDROID_KEY_ALIAS}" > /dev/null
+          echo "PASS: Valid JKS/PKCS12 keystore decoded and alias verified."
 
       - name: Test, lint & build Debug APK, Release APK, and Release AAB (single pass)
         env:
           IS_SIGNED: ${{ needs.preflight.outputs.signed }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || secrets.ANDROID_KEYALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          RELEASE_STORE_FILE: ${{ runner.temp }}/negarit-release.jks
+          RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           VERSION: ${{ needs.preflight.outputs.version }}
         run: |
+          set -euo pipefail
           mkdir -p release-assets
 
           if [ "${IS_SIGNED}" = "true" ]; then
-            KEYSTORE_FILE="${RUNNER_TEMP}/release-upload.jks"
-            export KEYSTORE_PATH="${KEYSTORE_FILE}"
-            export STORE_PASSWORD="${ANDROID_KEYSTORE_PASSWORD}"
-            export KEY_PASSWORD="${ANDROID_KEY_PASSWORD}"
-
             ./gradlew --build-cache --configuration-cache --stacktrace \
-              testDebugUnitTest lintDebug assembleDebug assembleRelease bundleRelease \
-              -Pandroid.injected.signing.store.file="${KEYSTORE_FILE}" \
-              -Pandroid.injected.signing.store.password="${ANDROID_KEYSTORE_PASSWORD}" \
-              -Pandroid.injected.signing.key.alias="${KEY_ALIAS}" \
-              -Pandroid.injected.signing.key.password="${ANDROID_KEY_PASSWORD}"
+              testDebugUnitTest lintDebug assembleDebug assembleRelease bundleRelease
 
             cp app/build/outputs/apk/debug/app-debug.apk "release-assets/negarit-ai-${VERSION}-debug.apk"
             cp app/build/outputs/apk/release/app-release.apk "release-assets/negarit-ai-${VERSION}-release.apk"
             cp app/build/outputs/bundle/release/app-release.aab "release-assets/negarit-ai-${VERSION}-release.aab"
           else
+            unset RELEASE_STORE_FILE RELEASE_STORE_PASSWORD RELEASE_KEY_ALIAS RELEASE_KEY_PASSWORD
             ./gradlew --build-cache --configuration-cache --stacktrace \
               testDebugUnitTest lintDebug assembleDebug assembleRelease bundleRelease
 
@@ -549,6 +538,6 @@ jobs:
             done
           } >> "${GITHUB_STEP_SUMMARY}"
 
-      - name: Shred decoded release keystore
+      - name: Remove decoded release keystore
         if: always()
-        run: rm -f "${RUNNER_TEMP}/release-upload.jks"
+        run: rm -f "${RUNNER_TEMP}/negarit-release.jks"

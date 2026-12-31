@@ -187,18 +187,19 @@ jobs:
               -dname "CN=Negarit CI Debug,O=Negarit AI,C=ET"
           fi
 
-      - name: Check release signing secrets availability
+      - name: Validate release signing secrets
         id: signing
         env:
-          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || secrets.ANDROID_KEYALIAS }}
-          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          S_B64=$([ -n "${KEYSTORE_B64}" ] && echo "✅ set" || echo "❌ missing")
-          S_PASS=$([ -n "${KEYSTORE_PASS}" ] && echo "✅ set" || echo "❌ missing")
-          S_ALIAS=$([ -n "${KEY_ALIAS}" ] && echo "✅ set" || echo "❌ missing")
-          S_KPASS=$([ -n "${KEY_PASS}" ] && echo "✅ set" || echo "❌ missing")
+          set -euo pipefail
+          S_B64=$([ -n "${ANDROID_KEYSTORE_BASE64}" ] && echo "✅ set" || echo "❌ missing")
+          S_PASS=$([ -n "${ANDROID_KEYSTORE_PASSWORD}" ] && echo "✅ set" || echo "❌ missing")
+          S_ALIAS=$([ -n "${ANDROID_KEY_ALIAS}" ] && echo "✅ set" || echo "❌ missing")
+          S_KPASS=$([ -n "${ANDROID_KEY_PASSWORD}" ] && echo "✅ set" || echo "❌ missing")
 
           {
             echo "### Release Signing Secrets Check"
@@ -206,55 +207,62 @@ jobs:
             echo "| --- | --- |"
             echo "| \`ANDROID_KEYSTORE_BASE64\` | ${S_B64} |"
             echo "| \`ANDROID_KEYSTORE_PASSWORD\` | ${S_PASS} |"
-            echo "| \`ANDROID_KEY_ALIAS\` / \`ANDROID_KEYALIAS\` | ${S_ALIAS} |"
+            echo "| \`ANDROID_KEY_ALIAS\` | ${S_ALIAS} |"
             echo "| \`ANDROID_KEY_PASSWORD\` | ${S_KPASS} |"
             echo ""
           } >> "${GITHUB_STEP_SUMMARY}"
 
-          if [ -n "${KEYSTORE_B64}" ] && [ -n "${KEYSTORE_PASS}" ] && [ -n "${KEY_ALIAS}" ] && [ -n "${KEY_PASS}" ]; then
-            echo "available=true" >> "${GITHUB_OUTPUT}"
-            echo "All 4 signing secrets found — building signed release APK/AAB in the same Gradle pass."
-          else
-            echo "available=false" >> "${GITHUB_OUTPUT}"
-            echo "::warning::Signing secrets incomplete (B64=${S_B64}, PASS=${S_PASS}, ALIAS=${S_ALIAS}, KEY_PASS=${S_KPASS}); building debug APK only."
-          fi
+          MISSING=""
+          [ -z "${ANDROID_KEYSTORE_BASE64}" ] && MISSING="${MISSING} ANDROID_KEYSTORE_BASE64"
+          [ -z "${ANDROID_KEYSTORE_PASSWORD}" ] && MISSING="${MISSING} ANDROID_KEYSTORE_PASSWORD"
+          [ -z "${ANDROID_KEY_ALIAS}" ] && MISSING="${MISSING} ANDROID_KEY_ALIAS"
+          [ -z "${ANDROID_KEY_PASSWORD}" ] && MISSING="${MISSING} ANDROID_KEY_PASSWORD"
 
-      - name: Run tests, lint & build artifacts (single Gradle pass)
+          if [ -n "${MISSING}" ]; then
+            echo "::error::Missing required GitHub Actions signing secret(s):${MISSING}"
+            echo "Configure all 4 repository secrets under Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+          echo "available=true" >> "${GITHUB_OUTPUT}"
+          echo "PASS: All 4 release signing secrets are configured."
+
+      - name: Decode and verify release keystore
         env:
-          HAS_SIGNING: ${{ steps.signing.outputs.available }}
-          ARTIFACT_PREFIX: ${{ steps.meta.outputs.artifact_prefix }}
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || secrets.ANDROID_KEYALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: |
+          set -euo pipefail
+          KEYSTORE_FILE="${RUNNER_TEMP}/negarit-release.jks"
+          printf '%s' "${ANDROID_KEYSTORE_BASE64}" | tr -d '\n\r' | base64 -d > "${KEYSTORE_FILE}"
+          chmod 600 "${KEYSTORE_FILE}"
+          if [ ! -s "${KEYSTORE_FILE}" ]; then
+            echo "::error::Decoded keystore file ${KEYSTORE_FILE} is empty."
+            exit 1
+          fi
+          keytool -list -keystore "${KEYSTORE_FILE}" \
+            -storepass "${ANDROID_KEYSTORE_PASSWORD}" \
+            -alias "${ANDROID_KEY_ALIAS}" > /dev/null
+          echo "PASS: Valid JKS/PKCS12 keystore decoded and alias verified."
+
+      - name: Run tests, lint & build debug + signed release artifacts
+        env:
+          ARTIFACT_PREFIX: ${{ steps.meta.outputs.artifact_prefix }}
+          RELEASE_STORE_FILE: ${{ runner.temp }}/negarit-release.jks
+          RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
           mkdir -p dist
 
-          if [ "${HAS_SIGNING}" = "true" ]; then
-            KEYSTORE_FILE="${RUNNER_TEMP}/release-upload.jks"
-            printf '%s' "${ANDROID_KEYSTORE_BASE64}" | base64 --decode > "${KEYSTORE_FILE}"
-            keytool -list -keystore "${KEYSTORE_FILE}" \
-              -storepass "${ANDROID_KEYSTORE_PASSWORD}" -alias "${ANDROID_KEY_ALIAS}" > /dev/null
-            export KEYSTORE_PATH="${KEYSTORE_FILE}"
-            export STORE_PASSWORD="${ANDROID_KEYSTORE_PASSWORD}"
-            export KEY_PASSWORD="${ANDROID_KEY_PASSWORD}"
+          ./gradlew --build-cache --configuration-cache --stacktrace \
+            testDebugUnitTest lintDebug assembleDebug assembleRelease bundleRelease
 
-            ./gradlew --build-cache --configuration-cache --stacktrace \
-              testDebugUnitTest lintDebug assembleDebug assembleRelease bundleRelease \
-              -Pandroid.injected.signing.store.file="${KEYSTORE_FILE}" \
-              -Pandroid.injected.signing.store.password="${ANDROID_KEYSTORE_PASSWORD}" \
-              -Pandroid.injected.signing.key.alias="${ANDROID_KEY_ALIAS}" \
-              -Pandroid.injected.signing.key.password="${ANDROID_KEY_PASSWORD}"
-
-            cp app/build/outputs/apk/debug/app-debug.apk "dist/${ARTIFACT_PREFIX}-debug.apk"
-            cp app/build/outputs/apk/release/app-release.apk "dist/${ARTIFACT_PREFIX}-release.apk"
-            cp app/build/outputs/bundle/release/app-release.aab "dist/${ARTIFACT_PREFIX}-release.aab"
-          else
-            ./gradlew --build-cache --configuration-cache --stacktrace \
-              testDebugUnitTest lintDebug assembleDebug
-
-            cp app/build/outputs/apk/debug/app-debug.apk "dist/${ARTIFACT_PREFIX}-debug.apk"
-          fi
+          cp app/build/outputs/apk/debug/app-debug.apk "dist/${ARTIFACT_PREFIX}-debug.apk"
+          cp app/build/outputs/apk/release/app-release.apk "dist/${ARTIFACT_PREFIX}-release.apk"
+          cp app/build/outputs/bundle/release/app-release.aab "dist/${ARTIFACT_PREFIX}-release.aab"
+          ls -lh dist/
 
       - name: Audit built artifacts for 16 KB page alignment
         run: |
@@ -275,7 +283,7 @@ jobs:
 
       - name: Remove decoded release keystore
         if: always()
-        run: rm -f "${RUNNER_TEMP}/release-upload.jks"
+        run: rm -f "${RUNNER_TEMP}/negarit-release.jks"
 
       - name: Upload test, lint & 16 KB reports
         if: always()
@@ -313,15 +321,10 @@ jobs:
           SHORT_SHA: ${{ steps.meta.outputs.short_sha }}
           BUILD_DATE: ${{ steps.meta.outputs.build_date }}
           ARTIFACT_PREFIX: ${{ steps.meta.outputs.artifact_prefix }}
-          HAS_SIGNING: ${{ steps.signing.outputs.available }}
           RUN_URL: "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
         run: |
           COMMIT_MSG=$(git log -1 --pretty=%B | head -n 1)
-          if [ "${HAS_SIGNING}" = "true" ]; then
-            SIGNING_NOTE="Signed \`release.apk\` and \`release.aab\` included alongside \`debug.apk\`."
-          else
-            SIGNING_NOTE="Debug APK only (one or more Android signing secrets are missing — see Actions summary table). Add all 4 signing secrets in repository settings to also build signed \`release.apk\` and \`release.aab\`."
-          fi
+          SIGNING_NOTE="Signed \`release.apk\` and \`release.aab\` included alongside \`debug.apk\`."
           {
             echo "## Negarit AI \`${DEV_TAG}\` (Rolling \`main\` Build)"
             echo ""

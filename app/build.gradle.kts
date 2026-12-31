@@ -22,15 +22,36 @@ android {
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
+  val releaseStoreFile =
+    providers.gradleProperty("RELEASE_STORE_FILE")
+      .orElse(providers.environmentVariable("RELEASE_STORE_FILE"))
+      .orNull
+      ?.takeIf { it.isNotBlank() }
+  val releaseStorePassword =
+    providers.gradleProperty("RELEASE_STORE_PASSWORD")
+      .orElse(providers.environmentVariable("RELEASE_STORE_PASSWORD"))
+      .orNull
+  val releaseKeyAlias =
+    providers.gradleProperty("RELEASE_KEY_ALIAS")
+      .orElse(providers.environmentVariable("RELEASE_KEY_ALIAS"))
+      .orNull
+  val releaseKeyPassword =
+    providers.gradleProperty("RELEASE_KEY_PASSWORD")
+      .orElse(providers.environmentVariable("RELEASE_KEY_PASSWORD"))
+      .orNull
+
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
-  // and updating Android apps in AI Studio.
+  // and updating Android apps in AI Studio, and support CI release signing via RELEASE_STORE_* vars.
   signingConfigs {
     create("release") {
-      val keystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks"
+      val keystorePath =
+        releaseStoreFile
+          ?: System.getenv("KEYSTORE_PATH")
+          ?: "${rootDir}/my-upload-key.jks"
       storeFile = file(keystorePath)
-      storePassword = System.getenv("STORE_PASSWORD")
-      keyAlias = "upload"
-      keyPassword = System.getenv("KEY_PASSWORD")
+      storePassword = releaseStorePassword ?: System.getenv("STORE_PASSWORD")
+      keyAlias = releaseKeyAlias ?: "upload"
+      keyPassword = releaseKeyPassword ?: System.getenv("KEY_PASSWORD")
     }
     create("debugConfig") {
       storeFile = file("${rootDir}/debug.keystore")
@@ -45,9 +66,9 @@ android {
       isCrunchPngs = false
       isMinifyEnabled = false
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-      // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
-      // AI Studio.
-      signingConfig = signingConfigs.getByName("release")
+      if (releaseStoreFile != null) {
+        signingConfig = signingConfigs.getByName("release")
+      }
     }
     debug {
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in

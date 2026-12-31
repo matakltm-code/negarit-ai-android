@@ -56,8 +56,8 @@ This repository includes three GitHub Actions workflows under `.github/workflows
 | --- | --- | --- | --- |
 | **Triggers** | Pull requests to `main` (ignores docs) | Pushes to `main` (ignores docs), manual `workflow_dispatch` | SemVer tag pushes (`v*.*.*`) and manual `workflow_dispatch` |
 | **Stage 1 (~10s)** | `fast-checks` + `pr-checks` run in parallel (read-only) | `fast-checks` (secrets, keystores, hygiene, native `.so`) | `preflight` (fail-fast signing check + summary table, SemVer, `versionCode`, release title, hygiene scan) |
-| **Stage 2 (Single Gradle Pass)** | Tests & Android Lint + report upload | `build-and-publish`: signing diagnostics table, tests, lint, debug APK, optional signed release APK/AAB, 16 KB audit, `SHA256SUMS.txt`, and recreates the rolling **`latest`** GitHub Release with a fresh timestamp on both `push` and manual dispatch on `main` | `build-and-release`: stamps `versionCode`/`versionName`, runs tests, lint, debug APK, release APK/AAB, 16 KB audit, `SHA256SUMS.txt`, categorized changelog, and publishes the versioned **GitHub Release** |
-| **Missing Signing Secrets** | N/A | Shows exact `SET`/`MISSING` status table in the Actions summary; builds and releases `debug.apk` only | **Fails hard** on tag pushes (never fakes a signed release). Manual test runs may opt into `allow_unsigned: true` (`-unsigned` artifacts) |
+| **Stage 2 (Single Gradle Pass)** | Tests & Android Lint + report upload | `build-and-publish`: validates all 4 signing secrets, decodes `$RUNNER_TEMP/negarit-release.jks`, runs tests, lint, debug APK, signed release APK/AAB, 16 KB audit, `SHA256SUMS.txt`, removes the temp keystore (`if: always()`), and recreates the rolling **`latest`** GitHub Release | `build-and-release`: stamps `versionCode`/`versionName`, decodes `$RUNNER_TEMP/negarit-release.jks`, runs tests, lint, debug APK, signed release APK/AAB, 16 KB audit, `SHA256SUMS.txt`, categorized changelog, removes the temp keystore (`if: always()`), and publishes the versioned **GitHub Release** |
+| **Missing Signing Secrets** | N/A | Shows exact 4-row `SET`/`MISSING` table and **fails fast** if any secret is empty | Shows exact 4-row `SET`/`MISSING` table and **fails fast** if any secret is empty (manual dispatch may opt into `allow_unsigned: true`) |
 | **Permissions** | `contents: read` | `contents: read` (scan), `contents: write` (`build-and-publish` only) | `contents: read` (preflight), `contents: write` (`build-and-release` only) |
 
 Both workflows use the runner's **preinstalled Android SDK** (`ANDROID_HOME`) with `yes | sdkmanager --licenses || true`, `--build-cache --configuration-cache`, and `actions/setup-java@v5` (Temurin JDK 21) so builds run reliably on `ubuntu-26.04` without legacy `tools` package or `cmdline-tools` downgrade issues.
@@ -66,8 +66,7 @@ Both workflows use the runner's **preinstalled Android SDK** (`ANDROID_HOME`) wi
 
 **Option A — Push a SemVer Git Tag:**
 ```bash
-git tag -a v0.1.0 -m "Release v0.1.0"
-git push origin v0.1.0
+git tag v0.1.0 && git push origin v0.1.0
 ```
 Pre-release tags containing `-alpha`, `-beta`, or `-rc` (e.g., `v0.1.0-beta.1`, `v0.2.0-rc.1`) are automatically marked as **Pre-release** on GitHub and labeled `[Alpha]`, `[Beta]`, or `[RC]`.
 
@@ -81,8 +80,8 @@ Open **Actions → Versioned Release Pipeline → Run workflow** and configure:
 
 Each release attaches:
 - `negarit-ai-<version>-debug.apk`
-- `negarit-ai-<version>-release.apk` (or `-release-unsigned.apk` when `allow_unsigned=true`)
-- `negarit-ai-<version>-release.aab` (or `-release-unsigned.aab` when `allow_unsigned=true`)
+- `negarit-ai-<version>-release.apk`
+- `negarit-ai-<version>-release.aab`
 - `SHA256SUMS.txt`
 
 Verify downloaded artifacts locally:
@@ -90,18 +89,18 @@ Verify downloaded artifacts locally:
 sha256sum -c SHA256SUMS.txt
 ```
 
-### Required GitHub Actions Secrets
+### Release Signing & Repository Secrets
 
-Configure under **Settings → Secrets and variables → Actions → Repository secrets**:
+Configure these **4 exact repository secrets** under **Settings → Secrets and variables → Actions → Repository secrets**:
 
-| Secret Name | Description |
-| --- | --- |
-| `ANDROID_KEYSTORE_BASE64` | Base64-encoded upload keystore (`base64 -w 0 upload-key.jks`) |
-| `ANDROID_KEYSTORE_PASSWORD` | Password for the keystore file |
-| `ANDROID_KEYALIAS` *(also accepts `ANDROID_KEY_ALIAS`)* | Signing key alias inside the keystore |
-| `ANDROID_KEY_PASSWORD` | Password for the signing key alias |
+| Secret Name | Gradle Variable | Description |
+| --- | --- | --- |
+| `ANDROID_KEYSTORE_BASE64` | `RELEASE_STORE_FILE` (decoded path) | Base64-encoded upload keystore (`base64 -w 0 upload-key.jks`) |
+| `ANDROID_KEYSTORE_PASSWORD` | `RELEASE_STORE_PASSWORD` | Password for the keystore file |
+| `ANDROID_KEY_ALIAS` | `RELEASE_KEY_ALIAS` | Signing key alias inside the keystore |
+| `ANDROID_KEY_PASSWORD` | `RELEASE_KEY_PASSWORD` | Password for the signing key alias |
 
-> Never commit `.jks`, `.keystore`, `.env`, or `local.properties` files. Workflows decode the keystore exclusively into `${RUNNER_TEMP}` and remove it in an `if: always()` step.
+> Workflows strip newlines (`tr -d '\n\r'`), decode `ANDROID_KEYSTORE_BASE64` into `$RUNNER_TEMP/negarit-release.jks` (`chmod 600`), validate the keystore with `keytool -list` before Gradle runs, and always delete it in an `if: always()` cleanup step. Never commit `*.jks`, `*.keystore`, `keystore.properties`, `.env`, or `local.properties` files.
 
 ---
 
