@@ -231,6 +231,7 @@ jobs:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           KEYSTORE_FILE="${RUNNER_TEMP}/negarit-release.jks"
@@ -243,7 +244,11 @@ jobs:
           keytool -list -keystore "${KEYSTORE_FILE}" \
             -storepass "${ANDROID_KEYSTORE_PASSWORD}" \
             -alias "${ANDROID_KEY_ALIAS}" > /dev/null
-          echo "PASS: Valid JKS/PKCS12 keystore decoded and alias verified."
+          if [ -z "${ANDROID_KEY_PASSWORD}" ]; then
+            echo "::error::ANDROID_KEY_PASSWORD is empty."
+            exit 1
+          fi
+          echo "PASS: Valid JKS/PKCS12 keystore decoded and all 4 signing secrets verified."
 
       - name: Run tests, lint & build debug + signed release artifacts
         env:
@@ -263,6 +268,33 @@ jobs:
           cp app/build/outputs/apk/release/app-release.apk "dist/${ARTIFACT_PREFIX}-release.apk"
           cp app/build/outputs/bundle/release/app-release.aab "dist/${ARTIFACT_PREFIX}-release.aab"
           ls -lh dist/
+
+      - name: Verify release APK & AAB signatures (apksigner + jarsigner)
+        env:
+          ARTIFACT_PREFIX: ${{ steps.meta.outputs.artifact_prefix }}
+        run: |
+          set -euo pipefail
+          RELEASE_APK="dist/${ARTIFACT_PREFIX}-release.apk"
+          RELEASE_AAB="dist/${ARTIFACT_PREFIX}-release.aab"
+
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          APKSIGNER=$(find "${SDK_ROOT}/build-tools" -maxdepth 2 -type f -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -z "${APKSIGNER}" ] || [ ! -x "${APKSIGNER}" ]; then
+            echo "::error::apksigner not found under ${SDK_ROOT}/build-tools"
+            exit 1
+          fi
+
+          echo "Verifying APK signature with ${APKSIGNER}..."
+          "${APKSIGNER}" verify --print-certs "${RELEASE_APK}"
+
+          echo "Verifying AAB signature with jarsigner..."
+          JARSIGNER_OUT=$(jarsigner -verify -verbose -certs "${RELEASE_AAB}")
+          echo "${JARSIGNER_OUT}" | tail -n 20
+          if ! echo "${JARSIGNER_OUT}" | grep -q "jar verified."; then
+            echo "::error::jarsigner verification failed for ${RELEASE_AAB}"
+            exit 1
+          fi
+          echo "PASS: Release APK and AAB signatures verified."
 
       - name: Audit built artifacts for 16 KB page alignment
         run: |
@@ -294,6 +326,7 @@ jobs:
             app/build/test-results/testDebugUnitTest/
             app/build/reports/lint-results-debug.html
             app/build/reports/lint-results-debug.xml
+            app/build/outputs/mapping/release/mapping.txt
             16kb-audit-report.txt
           if-no-files-found: ignore
           retention-days: 14

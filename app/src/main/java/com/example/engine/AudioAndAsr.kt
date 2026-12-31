@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -33,7 +34,7 @@ data class AsrPartialResult(
 )
 
 /**
- * SpeechEngine contract for Android Studio handoff (`sherpa-onnx` / `tinyasr` JNI bindings).
+ * SpeechEngine contract for Android Studio handoff (`sherpa-onnx` / `tinyasr` 16 KB-aligned `.so` bindings).
  */
 interface SpeechEngine {
     val modelName: String
@@ -105,6 +106,30 @@ class SimulatedTinyAsrEngine : AsrEngine {
 }
 
 /**
+ * Simple RMS-dB energy gate with a short hangover window so trailing Amharic syllables
+ * are not clipped right after speech drops below [thresholdDb].
+ */
+class VadEnergyGate(
+    private val thresholdDb: Int,
+    private val hangoverMs: Long = 300L
+) {
+    private var lastVoiceTimestampMs: Long = Long.MIN_VALUE
+
+    fun shouldPass(rmsDb: Float, timestampMs: Long): Boolean {
+        if (rmsDb >= thresholdDb.toFloat()) {
+            lastVoiceTimestampMs = timestampMs
+            return true
+        }
+        return lastVoiceTimestampMs != Long.MIN_VALUE &&
+            (timestampMs - lastVoiceTimestampMs) in 0L..hangoverMs
+    }
+
+    fun reset() {
+        lastVoiceTimestampMs = Long.MIN_VALUE
+    }
+}
+
+/**
  * Bounded ring buffer for 16 kHz mono 16-bit PCM frames to guarantee O(1) memory footprint.
  */
 class PcmRingBuffer(private val capacitySamples: Int = 16_000 * 5) {
@@ -143,7 +168,7 @@ class PcmRingBuffer(private val capacitySamples: Int = 16_000 * 5) {
  * Production 16kHz mono 16-bit PCM AudioRecord controller with:
  * - Bounded 5-second ring buffer
  * - Mutex-guarded start / stop / release lifecycle
- * - Live RMS dB metering and `isLiveAudio` state
+ * - Live RMS dB metering, VAD energy gating (`vadSensitivityDb`), and `Flow<ShortArray>` frame emission
  * - Clean fallback when microphone permission or hardware HAL is absent
  */
 class PcmAudioRecorder(
@@ -162,6 +187,9 @@ class PcmAudioRecorder(
     private val _isLiveAudio = MutableStateFlow(false)
     val isLiveAudio: StateFlow<Boolean> = _isLiveAudio.asStateFlow()
 
+    private val _isVadOpen = MutableStateFlow(false)
+    val isVadOpen: StateFlow<Boolean> = _isVadOpen.asStateFlow()
+
     @Volatile
     private var activeRecord: AudioRecord? = null
 
@@ -175,42 +203,64 @@ class PcmAudioRecorder(
         ) == PackageManager.PERMISSION_GRANTED
     }
 
+    /**
+     * Streams live 50 ms PCM frames (`ShortArray` copies) gated by [vadThresholdDb].
+     * Always updates [currentDb] and [isVadOpen] so the Voice Hub orb reacts smoothly in real time.
+     */
+    fun pcmFrameFlow(
+        durationMs: Long = 6_000L,
+        vadThresholdDb: Int = -32
+    ): Flow<ShortArray> = flow {
+        if (!hasMicPermission()) {
+            _isLiveAudio.value = false
+            _isVadOpen.value = false
+            return@flow
+        }
+
+        val record = createAndLockRecord() ?: return@flow
+        val frameSize = (sampleRate / 20).coerceAtLeast(320) // 50ms chunks
+        val frame = ShortArray(frameSize)
+        val vadGate = VadEnergyGate(thresholdDb = vadThresholdDb)
+        val startedAt = System.currentTimeMillis()
+        try {
+            record.startRecording()
+            _isLiveAudio.value = true
+            while (coroutineContext.isActive && !stopRequested && System.currentTimeMillis() - startedAt < durationMs) {
+                val read = record.read(frame, 0, frame.size)
+                if (read > 0) {
+                    val now = System.currentTimeMillis()
+                    val db = computeRmsDb(frame, read)
+                    _currentDb.value = db
+                    ringBuffer.write(frame, read)
+                    val open = vadGate.shouldPass(db, now)
+                    _isVadOpen.value = open
+                    if (open) {
+                        emit(frame.copyOf(read))
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            // Detached/headless mic HAL: flow terminates cleanly.
+        } finally {
+            mutex.withLock {
+                if (activeRecord === record) {
+                    releaseLocked()
+                }
+                _isLiveAudio.value = false
+                _isVadOpen.value = false
+                _currentDb.value = -60f
+            }
+        }
+    }.flowOn(Dispatchers.IO)
+
     suspend fun capturePcmBurst(durationMs: Long = 1_400L): ShortArray = withContext(Dispatchers.IO) {
         if (!hasMicPermission()) {
             _isLiveAudio.value = false
+            _isVadOpen.value = false
             return@withContext ShortArray(0)
         }
 
-        val record = mutex.withLock {
-            stopRequested = false
-            releaseLocked()
-            val minBuf = AudioRecord.getMinBufferSize(sampleRate, channelConfig, audioFormat)
-                .takeIf { it > 0 } ?: 3200
-            val bufferSize = maxOf(minBuf * 2, sampleRate / 2)
-            val created = try {
-                AudioRecord(
-                    MediaRecorder.AudioSource.VOICE_RECOGNITION,
-                    sampleRate,
-                    channelConfig,
-                    audioFormat,
-                    bufferSize
-                )
-            } catch (_: SecurityException) {
-                null
-            } catch (_: IllegalArgumentException) {
-                null
-            }
-
-            if (created == null || created.state != AudioRecord.STATE_INITIALIZED) {
-                runCatching { created?.release() }
-                _isLiveAudio.value = false
-                return@withContext ShortArray(0)
-            }
-            ringBuffer.clear()
-            activeRecord = created
-            created
-        }
-
+        val record = createAndLockRecord() ?: return@withContext ShortArray(0)
         val frameSize = (sampleRate / 20).coerceAtLeast(320) // 50ms chunks
         val frame = ShortArray(frameSize)
         val startedAt = System.currentTimeMillis()
@@ -232,10 +282,42 @@ class PcmAudioRecorder(
                     releaseLocked()
                 }
                 _isLiveAudio.value = false
+                _isVadOpen.value = false
                 _currentDb.value = -60f
             }
         }
         ringBuffer.snapshot()
+    }
+
+    private suspend fun createAndLockRecord(): AudioRecord? = mutex.withLock {
+        stopRequested = false
+        releaseLocked()
+        val minBuf = AudioRecord.getMinBufferSize(sampleRate, channelConfig, audioFormat)
+            .takeIf { it > 0 } ?: 3200
+        val bufferSize = maxOf(minBuf * 2, sampleRate / 2)
+        val created = try {
+            AudioRecord(
+                MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                sampleRate,
+                channelConfig,
+                audioFormat,
+                bufferSize
+            )
+        } catch (_: SecurityException) {
+            null
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+
+        if (created == null || created.state != AudioRecord.STATE_INITIALIZED) {
+            runCatching { created?.release() }
+            _isLiveAudio.value = false
+            _isVadOpen.value = false
+            return@withLock null
+        }
+        ringBuffer.clear()
+        activeRecord = created
+        created
     }
 
     suspend fun stopAsync() {
@@ -243,6 +325,7 @@ class PcmAudioRecorder(
         mutex.withLock {
             releaseLocked()
             _isLiveAudio.value = false
+            _isVadOpen.value = false
             _currentDb.value = -60f
         }
     }
@@ -261,6 +344,7 @@ class PcmAudioRecorder(
             }
         }
         _isLiveAudio.value = false
+        _isVadOpen.value = false
         _currentDb.value = -60f
     }
 
@@ -280,15 +364,17 @@ class PcmAudioRecorder(
         activeRecord = null
     }
 
-    private fun computeRmsDb(samples: ShortArray, count: Int): Float {
-        if (count <= 0) return -60f
-        var sum = 0.0
-        for (i in 0 until count) {
-            val v = samples[i] / 32768.0
-            sum += v * v
+    companion object {
+        fun computeRmsDb(samples: ShortArray, count: Int = samples.size): Float {
+            if (count <= 0) return -60f
+            var sum = 0.0
+            for (i in 0 until count) {
+                val v = samples[i] / 32768.0
+                sum += v * v
+            }
+            val rms = sqrt(sum / count).coerceAtLeast(1e-6)
+            return (20.0 * log10(rms)).toFloat().coerceIn(-60f, 0f)
         }
-        val rms = sqrt(sum / count).coerceAtLeast(1e-6)
-        return (20.0 * log10(rms)).toFloat().coerceIn(-60f, 0f)
     }
 }
 

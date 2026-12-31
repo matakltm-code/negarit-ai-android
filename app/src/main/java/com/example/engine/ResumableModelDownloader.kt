@@ -10,7 +10,6 @@ import android.os.Build
 import android.os.StatFs
 import com.example.model.DownloadState
 import com.example.model.ModelCatalogEntry
-import com.example.model.ModelKind
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Call
@@ -19,177 +18,7 @@ import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
 import java.io.RandomAccessFile
-import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
-
-object NegaritModelCatalog {
-    val entries: List<ModelCatalogEntry> = listOf(
-        ModelCatalogEntry(
-            id = "amharic_tiny_asr_int4",
-            displayName = "Amharic / አማርኛ",
-            subtitle = "TinyASR INT4 • 35 MB",
-            languageLabel = "am",
-            kind = ModelKind.ASR,
-            formatTag = "INT4",
-            sizeBytes = 35L * 1024L * 1024L,
-            downloadUrl = "https://models.negarit.local/asr/amharic-tinyasr-int4.bin",
-            sha256Hex = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-            isAvailable = true,
-            isComingSoon = false,
-            licenseNote = "Configure hosted HTTPS CDN URL in production build",
-            hasLiveUrl = false
-        ),
-        ModelCatalogEntry(
-            id = "oromo_zipformer",
-            displayName = "Afaan Oromo / ኦሮምኛ",
-            subtitle = "Zipformer • 42 MB",
-            languageLabel = "om",
-            kind = ModelKind.ASR,
-            formatTag = "Zipformer",
-            sizeBytes = 42L * 1024L * 1024L,
-            downloadUrl = "https://models.negarit.local/asr/oromo-zipformer.bin",
-            sha256Hex = "",
-            isAvailable = false,
-            isComingSoon = true
-        ),
-        ModelCatalogEntry(
-            id = "tigrigna_zipformer",
-            displayName = "Tigrigna / ትግርኛ",
-            subtitle = "Zipformer • 38 MB",
-            languageLabel = "ti",
-            kind = ModelKind.ASR,
-            formatTag = "Zipformer",
-            sizeBytes = 38L * 1024L * 1024L,
-            downloadUrl = "https://models.negarit.local/asr/tigrigna-zipformer.bin",
-            sha256Hex = "",
-            isAvailable = false,
-            isComingSoon = true
-        ),
-        ModelCatalogEntry(
-            id = "gemma_3_270m_compact",
-            displayName = "Gemma 3 270M Compact",
-            subtitle = ".task / .tflite • 240 MB • Tier 2 SLM",
-            languageLabel = "multi",
-            kind = ModelKind.SLM,
-            formatTag = ".tflite",
-            sizeBytes = 240L * 1024L * 1024L,
-            downloadUrl = "https://models.negarit.local/slm/gemma-3-270m-compact.tflite",
-            sha256Hex = "a7f1c3d982b04e671234567890abcdef11223344556677889900aabbccddeeff",
-            isAvailable = true,
-            isComingSoon = false,
-            licenseNote = "Optional LiteRT-LM pack • Gemma terms apply",
-            hasLiveUrl = false
-        ),
-        ModelCatalogEntry(
-            id = "gemma_3_1b_it_litert",
-            displayName = "Gemma 3 1B-IT (LiteRT-LM)",
-            subtitle = "INT4 .task • 530 MB • High-Accuracy SLM",
-            languageLabel = "multi",
-            kind = ModelKind.SLM,
-            formatTag = ".task",
-            sizeBytes = 530L * 1024L * 1024L,
-            downloadUrl = "https://models.negarit.local/slm/gemma-3-1b-it-int4.task",
-            sha256Hex = "",
-            isAvailable = true,
-            isComingSoon = false,
-            licenseNote = "Optional LiteRT-LM pack • Recommended 6+ GB RAM",
-            hasLiveUrl = false
-        )
-    )
-}
-
-sealed interface ManifestValidationResult {
-    val isValid: Boolean
-
-    data class Valid(val sha256Hex: String, val sizeBytes: Long) : ManifestValidationResult {
-        override val isValid: Boolean = true
-    }
-
-    data class UnpinnedValid(val sha256Hex: String, val sizeBytes: Long) : ManifestValidationResult {
-        override val isValid: Boolean = true
-    }
-
-    data class Missing(val path: String) : ManifestValidationResult {
-        override val isValid: Boolean = false
-    }
-
-    data class SizeMismatch(val expectedBytes: Long, val actualBytes: Long) : ManifestValidationResult {
-        override val isValid: Boolean = false
-    }
-
-    data class HashMismatch(val expectedPrefix: String, val actualHex: String) : ManifestValidationResult {
-        override val isValid: Boolean = false
-    }
-}
-
-/**
- * Pure-Kotlin validator run before marking any downloaded ASR or Gemma model pack Ready.
- * Checks existence, non-empty/expected file size, and SHA-256 digest when pinned.
- */
-object ModelManifestValidator {
-    fun computeSha256Hex(file: File): String? {
-        if (!file.exists() || !file.isFile) return null
-        return runCatching {
-            val digest = MessageDigest.getInstance("SHA-256")
-            file.inputStream().use { input ->
-                val buf = ByteArray(16 * 1024)
-                while (true) {
-                    val read = input.read(buf)
-                    if (read == -1) break
-                    digest.update(buf, 0, read)
-                }
-            }
-            digest.digest().joinToString("") { "%02x".format(it) }
-        }.getOrNull()
-    }
-
-    fun validate(
-        file: File,
-        expectedSizeBytes: Long,
-        expectedSha256Hex: String,
-        requirePinnedHash: Boolean = false
-    ): ManifestValidationResult {
-        if (!file.exists() || !file.isFile) {
-            return ManifestValidationResult.Missing(file.absolutePath)
-        }
-        val actualSize = file.length()
-        if (actualSize <= 0L) {
-            return ManifestValidationResult.SizeMismatch(expectedSizeBytes.coerceAtLeast(1L), actualSize)
-        }
-        if (expectedSizeBytes > 0L && actualSize != expectedSizeBytes) {
-            return ManifestValidationResult.SizeMismatch(expectedSizeBytes, actualSize)
-        }
-        val actualHash = computeSha256Hex(file)
-            ?: return ManifestValidationResult.Missing(file.absolutePath)
-
-        val normalizedExpected = expectedSha256Hex.trim().lowercase()
-        val hasPinned = normalizedExpected.length == 64 && normalizedExpected.all { it in '0'..'9' || it in 'a'..'f' }
-        if (requirePinnedHash && !hasPinned) {
-            return ManifestValidationResult.HashMismatch("missing-pin", actualHash)
-        }
-        if (hasPinned) {
-            return if (actualHash.equals(normalizedExpected, ignoreCase = true)) {
-                ManifestValidationResult.Valid(sha256Hex = actualHash, sizeBytes = actualSize)
-            } else {
-                ManifestValidationResult.HashMismatch(
-                    expectedPrefix = normalizedExpected.take(8),
-                    actualHex = actualHash
-                )
-            }
-        }
-        return ManifestValidationResult.UnpinnedValid(sha256Hex = actualHash, sizeBytes = actualSize)
-    }
-}
-
-/**
- * Parses numeric HTTP `Retry-After` headers (seconds) safely for Ethiopian flaky/throttled links.
- * Returns null if the value is missing, blank, negative, or non-numeric.
- */
-fun parseRetryAfterSeconds(headerValue: String?): Long? {
-    val raw = headerValue?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-    val seconds = raw.toLongOrNull() ?: return null
-    return seconds.takeIf { it > 0L }?.coerceAtMost(86_400L)
-}
 
 data class DownloadConstraintStatus(
     val hasNetwork: Boolean,
@@ -305,7 +134,9 @@ class ResumableModelDownloader(
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
-        .build()
+        .build(),
+    private val constraintChecker: ((requiredBytes: Long, wifiOnly: Boolean, availableBytes: Long) -> DownloadConstraintStatus)? = null,
+    private val allowLoopbackHttpForTest: Boolean = false
 ) {
     val constraintGuard: NetworkConstraintGuard = NetworkConstraintGuard(context)
 
@@ -337,9 +168,14 @@ class ResumableModelDownloader(
         layout.ensureDirectories()
         val part = partFile(entry.id)
         val existingBytes = if (part.exists()) part.length() else 0L
-        val effectiveUrl = overrideUrl?.trim()?.takeIf { it.isNotEmpty() } ?: entry.downloadUrl
+        val effectiveUrl = overrideUrl?.trim()?.takeIf { it.isNotEmpty() }
+            ?: NegaritModelCatalog.resolveDownloadUrl(entry)
 
-        if (!effectiveUrl.startsWith("https://", ignoreCase = true)) {
+        val isHttps = effectiveUrl.startsWith("https://", ignoreCase = true)
+        val isAllowedTestLoopback = allowLoopbackHttpForTest &&
+            (effectiveUrl.startsWith("http://127.0.0.1:", ignoreCase = true) ||
+                effectiveUrl.startsWith("http://localhost:", ignoreCase = true))
+        if (!isHttps && !isAllowedTestLoopback) {
             return@withContext DownloadState.Failed(
                 message = "Only HTTPS model URLs are permitted",
                 downloadedBytes = existingBytes,
@@ -370,11 +206,12 @@ class ResumableModelDownloader(
         }
 
         val remainingBytes = (entry.sizeBytes - existingBytes).coerceAtLeast(0L)
-        val constraints = constraintGuard.check(
-            requiredModelBytes = remainingBytes,
-            wifiOnly = wifiOnly,
-            availableBytes = availableStorageBytes()
-        )
+        val constraints = constraintChecker?.invoke(remainingBytes, wifiOnly, availableStorageBytes())
+            ?: constraintGuard.check(
+                requiredModelBytes = remainingBytes,
+                wifiOnly = wifiOnly,
+                availableBytes = availableStorageBytes()
+            )
         if (constraints.blockingReason != null) {
             return@withContext DownloadState.Failed(
                 message = constraints.blockingReason,
@@ -555,7 +392,9 @@ class ResumableModelDownloader(
             file = part,
             expectedSizeBytes = expectedSizeBytes,
             expectedSha256Hex = if (hasPinnedHash) entry.sha256Hex else "",
-            requirePinnedHash = false
+            requirePinnedHash = false,
+            ed25519SignatureBase64 = entry.ed25519SignatureBase64,
+            ed25519PublicKeyBase64 = entry.ed25519PublicKeyBase64
         )
 
         return when (validation) {
@@ -587,6 +426,14 @@ class ResumableModelDownloader(
                 part.delete()
                 DownloadState.Failed(
                     message = "SHA-256 mismatch (got ${validation.actualHex.take(8)}, expected ${validation.expectedPrefix})",
+                    downloadedBytes = 0L,
+                    isSimulated = false
+                ).also(onState)
+            }
+            is ManifestValidationResult.SignatureMismatch -> {
+                part.delete()
+                DownloadState.Failed(
+                    message = "Signature rejected: ${validation.reason}",
                     downloadedBytes = 0L,
                     isSimulated = false
                 ).also(onState)
@@ -643,7 +490,9 @@ class ResumableModelDownloader(
                 file = target,
                 expectedSizeBytes = 0L,
                 expectedSha256Hex = entry.sha256Hex,
-                requirePinnedHash = false
+                requirePinnedHash = false,
+                ed25519SignatureBase64 = entry.ed25519SignatureBase64,
+                ed25519PublicKeyBase64 = entry.ed25519PublicKeyBase64
             )
             return when (validation) {
                 is ManifestValidationResult.Valid -> DownloadState.Ready(
@@ -660,6 +509,11 @@ class ResumableModelDownloader(
                 )
                 is ManifestValidationResult.HashMismatch -> DownloadState.Failed(
                     message = "SHA-256 mismatch (${validation.actualHex.take(8)}) — re-download required",
+                    downloadedBytes = target.length(),
+                    isSimulated = false
+                )
+                is ManifestValidationResult.SignatureMismatch -> DownloadState.Failed(
+                    message = "Signature rejected: ${validation.reason}",
                     downloadedBytes = target.length(),
                     isSimulated = false
                 )

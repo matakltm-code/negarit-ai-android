@@ -1,21 +1,49 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# Negarit AI — R8 / ProGuard Keep Rules for Release Builds
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+# Preserve source file and line numbers for readable crash stack traces
+-keepattributes SourceFile,LineNumberTable
+-renamesourcefileattribute SourceFile
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# Kotlin Metadata & Coroutines
+-keepattributes RuntimeVisibleAnnotations,AnnotationDefault,Signature,InnerClasses,EnclosingMethod
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Room Database Entities, DAOs, and Generated Implementations
+-keep class * extends androidx.room.RoomDatabase
+-keep @androidx.room.Entity class *
+-keep class com.example.data.local.** { *; }
+
+# WorkManager CoroutineWorkers (instantiated reflectively by WorkerFactory)
+-keep class * extends androidx.work.ListenableWorker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
+}
+-keep class com.example.service.ModelDownloadWorker { *; }
+
+# BroadcastReceivers & Services declared in AndroidManifest.xml
+-keep class com.example.service.** { *; }
+
+# BiometricPrompt / FragmentActivity reflection safety
+-keep class androidx.biometric.** { *; }
+
+# OkHttp optional platform/conscrypt references
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn javax.annotation.**
+-dontwarn org.conscrypt.**
+-dontwarn org.bouncycastle.**
+-dontwarn org.openjsse.**
+
+# Model registry & manifest data models
+-keep class com.example.model.** { *; }
+-keep class com.example.engine.ModelRegistryDocument { *; }
+-keep class com.example.engine.ModelRegistryEntry { *; }
+
+# Native JNI boundaries (Sherpa-ONNX / TinyASR / LiteRT-LM)
+-keepclasseswithmembernames,includedescriptorclasses class * {
+    native <methods>;
+}
+-keep class com.example.engine.AsrEngine { *; }
+-keep class com.example.engine.SpeechEngine { *; }
+-keep class com.example.engine.LiteRtPlanner { *; }
+-keep class com.example.engine.SlmPlanner { *; }
+-dontwarn com.google.ai.edge.litertlm.**
+-dontwarn com.k2fsa.sherpa.onnx.**

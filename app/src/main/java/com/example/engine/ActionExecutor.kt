@@ -50,14 +50,26 @@ class ActionExecutor(
         return when (plan) {
             is ActionPlan.DialIntent -> executeDial(plan, preferences)
 
-            is ActionPlan.SmsDraftIntent -> launchIntent(
-                intent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:${Uri.encode(plan.phoneNumber)}")).apply {
-                    putExtra("sms_body", plan.body)
-                },
-                successMessage = "መልዕክት ተከፍቷል / Opened SMS draft to ${plan.contactName}",
-                notFoundMessage = "የSMS መተግበሪያ አልተገኘም / No SMS app installed for ${plan.phoneNumber}",
-                actionTag = "ACTION_SENDTO"
-            )
+            is ActionPlan.SmsDraftIntent -> {
+                val safeNumber = sanitizeDialNumber(plan.phoneNumber)
+                if (safeNumber == null) {
+                    ExecutionOutcome(
+                        success = false,
+                        isError = true,
+                        message = "የUSSD/MMI ኮዶች ተከልክለዋል / Blocked USSD/MMI or invalid SMS number",
+                        actionTag = "BLOCKED_USSD_URI"
+                    )
+                } else {
+                    launchIntent(
+                        intent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:${Uri.encode(safeNumber)}")).apply {
+                            putExtra("sms_body", plan.body)
+                        },
+                        successMessage = "መልዕክት ተከፍቷል / Opened SMS draft to ${plan.contactName}",
+                        notFoundMessage = "የSMS መተግበሪያ አልተገኘም / No SMS app installed for $safeNumber",
+                        actionTag = "ACTION_SENDTO"
+                    )
+                }
+            }
 
             is ActionPlan.LaunchAppIntent -> {
                 val launch = context.packageManager.getLaunchIntentForPackage(plan.packageName)
@@ -102,11 +114,18 @@ class ActionExecutor(
     }
 
     private fun executeDial(plan: ActionPlan.DialIntent, preferences: UserPreferences): ExecutionOutcome {
+        val safeNumber = sanitizeDialNumber(plan.phoneNumber)
+            ?: return ExecutionOutcome(
+                success = false,
+                isError = true,
+                message = "የUSSD/MMI ኮዶች ተከልክለዋል / Blocked USSD/MMI or invalid phone number",
+                actionTag = "BLOCKED_USSD_URI"
+            )
         val useDirectCall = preferences.directCallEnabled && hasCallPhonePermission()
         val action = if (useDirectCall) Intent.ACTION_CALL else Intent.ACTION_DIAL
         val tag = if (useDirectCall) "ACTION_CALL" else "ACTION_DIAL"
         return try {
-            val intent = Intent(action, Uri.parse("tel:${plan.phoneNumber}")).apply {
+            val intent = Intent(action, Uri.parse("tel:$safeNumber")).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(intent)
@@ -115,7 +134,7 @@ class ActionExecutor(
                 message = if (useDirectCall) {
                     "በቀጥታ እየደወለ ነው / Calling ${plan.contactName}..."
                 } else {
-                    "መደወያ ተከፍቷል / Opened Dialer: ${plan.contactName} (${plan.phoneNumber})"
+                    "መደወያ ተከፍቷል / Opened Dialer: ${plan.contactName} ($safeNumber)"
                 },
                 actionTag = tag
             )
@@ -129,7 +148,7 @@ class ActionExecutor(
         } catch (_: SecurityException) {
             // Safely fall back to ACTION_DIAL if direct call permission was revoked
             launchIntent(
-                intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${plan.phoneNumber}")),
+                intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$safeNumber")),
                 successMessage = "መደወያ ተከፍቷል / Fallback Dialer: ${plan.contactName}",
                 notFoundMessage = "የስልክ መተግበሪያ አልተገኘም / No dialer app available",
                 actionTag = "ACTION_DIAL_FALLBACK"
@@ -249,5 +268,28 @@ class ActionExecutor(
 
     fun shutdown() {
         ttsManager.shutdown()
+    }
+
+    companion object {
+        private val FORBIDDEN_DIAL_TOKENS = listOf("*", "#", "%23", "%2a", ";", ",", "/", "?", "@")
+        private val SAFE_PHONE_REGEX = Regex("^\\+?\\d{3,15}$")
+
+        /**
+         * Validates and normalizes a phone number before passing it to `tel:` or `smsto:` URIs.
+         * Fail-closed: rejects any USSD/MMI or URI-encoded control sequences (`*`, `#`, `%23`, `%2A`).
+         */
+        fun sanitizeDialNumber(raw: String): String? {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return null
+            val lower = trimmed.lowercase()
+            if (FORBIDDEN_DIAL_TOKENS.any { lower.contains(it) }) return null
+            if (trimmed.any { it.isISOControl() }) return null
+            val normalized = trimmed
+                .replace(" ", "")
+                .replace("-", "")
+                .replace("(", "")
+                .replace(")", "")
+            return normalized.takeIf { SAFE_PHONE_REGEX.matches(it) }
+        }
     }
 }

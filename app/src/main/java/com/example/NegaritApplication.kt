@@ -1,8 +1,11 @@
 package com.example
 
+import android.app.Activity
 import android.app.Application
+import android.content.ComponentCallbacks2
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Bundle
 import com.example.data.local.HistoryRepository
 import com.example.data.local.NegaritDatabase
 import com.example.data.local.NegaritPreferencesRepository
@@ -10,6 +13,7 @@ import com.example.engine.ActionExecutor
 import com.example.engine.AsrController
 import com.example.engine.AsrEngine
 import com.example.engine.AudioCaptureManager
+import com.example.engine.ContactLookupRepository
 import com.example.engine.ExecutionOutcome
 import com.example.engine.LocalRuleSlmPlanner
 import com.example.engine.ModelReconciliationReport
@@ -55,10 +59,12 @@ class AppContainer(private val application: Application) {
         pcmRecorder = audioCaptureManager
     )
     val slmPlanner: SlmPlanner = LocalRuleSlmPlanner()
+    val contactLookupRepository: ContactLookupRepository = ContactLookupRepository(application)
     val ttsManager: TtsFeedbackManager = TtsFeedbackManager(application)
     val actionExecutor: ActionExecutor = ActionExecutor(application, ttsManager)
 
     val isVoiceServiceRunning: StateFlow<Boolean> = NegaritVoiceService.isRunning
+    val isOverlayServiceRunning: StateFlow<Boolean> = NegaritOverlayService.isRunning
 
     private val _reconciliationReport = MutableStateFlow<ModelReconciliationReport?>(null)
     val reconciliationReport: StateFlow<ModelReconciliationReport?> = _reconciliationReport.asStateFlow()
@@ -122,12 +128,15 @@ class AppContainer(private val application: Application) {
     }
 
     fun canDrawOverlays(): Boolean = NegaritOverlayService.canDrawOverlays(application)
+    fun startOverlayService(): Boolean = NegaritOverlayService.start(application)
+    fun stopOverlayService() = NegaritOverlayService.stop(application)
 
     fun shareNote(content: String): ExecutionOutcome = actionExecutor.shareNote(content)
 }
 
-class NegaritApplication : Application() {
+class NegaritApplication : Application(), Application.ActivityLifecycleCallbacks {
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var startedActivityCount = 0
 
     lateinit var container: AppContainer
         private set
@@ -135,13 +144,42 @@ class NegaritApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
+        registerActivityLifecycleCallbacks(this)
         // Reconcile existing models on disk non-destructively at startup.
         appScope.launch {
             container.reconcileModelRegistry(ModelRegistryMigrator.TRIGGER_STARTUP)
         }
     }
 
+    override fun onActivityStarted(activity: Activity) {
+        startedActivityCount++
+        container.ttsManager.ensureInitialized()
+    }
+
+    override fun onActivityStopped(activity: Activity) {
+        startedActivityCount = (startedActivityCount - 1).coerceAtLeast(0)
+        if (startedActivityCount == 0 && !container.isVoiceServiceRunning.value) {
+            container.ttsManager.releaseIfIdle()
+        }
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN &&
+            !container.isVoiceServiceRunning.value
+        ) {
+            container.ttsManager.releaseIfIdle()
+        }
+    }
+
+    override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+    override fun onActivityResumed(activity: Activity) = Unit
+    override fun onActivityPaused(activity: Activity) = Unit
+    override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+    override fun onActivityDestroyed(activity: Activity) = Unit
+
     override fun onTerminate() {
+        unregisterActivityLifecycleCallbacks(this)
         container.stopVoiceService()
         container.asrController.release()
         container.audioCaptureManager.release()

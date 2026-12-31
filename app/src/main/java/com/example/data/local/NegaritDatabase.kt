@@ -92,7 +92,7 @@ interface LocalNoteDao {
 @Database(
     entities = [VoiceCommandEntity::class, LocalNoteEntity::class],
     version = 2,
-    exportSchema = false
+    exportSchema = true
 )
 abstract class NegaritDatabase : RoomDatabase() {
     abstract fun voiceCommandDao(): VoiceCommandDao

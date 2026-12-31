@@ -325,8 +325,15 @@ jobs:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
+          for var in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -z "${!var}" ]; then
+              echo "::error::Missing required signing secret: ${var}"
+              exit 1
+            fi
+          done
           KEYSTORE_FILE="${RUNNER_TEMP}/negarit-release.jks"
           printf '%s' "${ANDROID_KEYSTORE_BASE64}" | tr -d '\n\r' | base64 -d > "${KEYSTORE_FILE}"
           chmod 600 "${KEYSTORE_FILE}"
@@ -337,7 +344,7 @@ jobs:
           keytool -list -keystore "${KEYSTORE_FILE}" \
             -storepass "${ANDROID_KEYSTORE_PASSWORD}" \
             -alias "${ANDROID_KEY_ALIAS}" > /dev/null
-          echo "PASS: Valid JKS/PKCS12 keystore decoded and alias verified."
+          echo "PASS: Valid JKS/PKCS12 keystore decoded and all 4 signing secrets verified."
 
       - name: Test, lint & build Debug APK, Release APK, and Release AAB (single pass)
         env:
@@ -371,6 +378,34 @@ jobs:
           fi
           ls -lh release-assets/
 
+      - name: Verify signed release APK & AAB signatures (apksigner + jarsigner)
+        if: needs.preflight.outputs.signed == 'true'
+        env:
+          VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          set -euo pipefail
+          RELEASE_APK="release-assets/negarit-ai-${VERSION}-release.apk"
+          RELEASE_AAB="release-assets/negarit-ai-${VERSION}-release.aab"
+
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          APKSIGNER=$(find "${SDK_ROOT}/build-tools" -maxdepth 2 -type f -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -z "${APKSIGNER}" ] || [ ! -x "${APKSIGNER}" ]; then
+            echo "::error::apksigner not found under ${SDK_ROOT}/build-tools"
+            exit 1
+          fi
+
+          echo "Verifying APK signature with ${APKSIGNER}..."
+          "${APKSIGNER}" verify --print-certs "${RELEASE_APK}"
+
+          echo "Verifying AAB signature with jarsigner..."
+          JARSIGNER_OUT=$(jarsigner -verify -verbose -certs "${RELEASE_AAB}")
+          echo "${JARSIGNER_OUT}" | tail -n 20
+          if ! echo "${JARSIGNER_OUT}" | grep -q "jar verified."; then
+            echo "::error::jarsigner verification failed for ${RELEASE_AAB}"
+            exit 1
+          fi
+          echo "PASS: Signed release APK and AAB verified."
+
       - name: Upload JUnit & Lint reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -380,6 +415,7 @@ jobs:
             app/build/test-results/testDebugUnitTest/
             app/build/reports/lint-results-debug.html
             app/build/reports/lint-results-debug.xml
+            app/build/outputs/mapping/release/mapping.txt
           if-no-files-found: ignore
           retention-days: 14
 

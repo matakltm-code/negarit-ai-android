@@ -1,5 +1,6 @@
 package com.example
 
+import com.example.engine.ActionExecutor
 import com.example.engine.DeterministicPlanner
 import com.example.engine.EthiopianTimeConverter
 import com.example.engine.ManifestValidationResult
@@ -640,5 +641,26 @@ class NegaritCoreUnitTest {
         val ready = report.statesByModelId["amharic_tiny_asr_int4"] as DownloadState.Ready
         assertTrue(ready.reusedAfterUpdate)
         assertTrue(ready.sha256Verified)
+    }
+
+    // ---- 9. Wave 1 Dialer USSD/MMI URI Sanitization ----
+
+    @Test
+    fun sanitizeDialNumber_acceptsNormalPhonesAndBlocksUssdMmi() {
+        assertEquals("+251911234567", ActionExecutor.sanitizeDialNumber("+251 911-234 (567)"))
+        assertEquals("0911234567", ActionExecutor.sanitizeDialNumber("0911234567"))
+        assertEquals("991", ActionExecutor.sanitizeDialNumber("991"))
+
+        assertNull(ActionExecutor.sanitizeDialNumber(""))
+        assertNull(ActionExecutor.sanitizeDialNumber("   "))
+        assertNull(ActionExecutor.sanitizeDialNumber("*804#"))
+        assertNull(ActionExecutor.sanitizeDialNumber("*123*45#"))
+        assertNull(ActionExecutor.sanitizeDialNumber("0911234567#"))
+        assertNull(ActionExecutor.sanitizeDialNumber("%2A804%23"))
+        assertNull(ActionExecutor.sanitizeDialNumber("%2a804%23"))
+        assertNull(ActionExecutor.sanitizeDialNumber("+251911234567;123"))
+        assertNull(ActionExecutor.sanitizeDialNumber("+251911234567,9"))
+        assertNull(ActionExecutor.sanitizeDialNumber("abc"))
+        assertNull(ActionExecutor.sanitizeDialNumber("12"))
     }
 }

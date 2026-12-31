@@ -2,20 +2,14 @@ package com.example.ui.screens
 
 import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateIntOffsetAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -25,90 +19,54 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AccountBalanceWallet
-import androidx.compose.material.icons.filled.Alarm
-import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.ErrorOutline
-import androidx.compose.material.icons.filled.FlashlightOn
-import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material.icons.filled.Sms
-import androidx.compose.material.icons.filled.StopCircle
 import androidx.compose.material.icons.filled.Translate
-import androidx.compose.material.icons.filled.WarningAmber
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.example.engine.MatchedContact
 import com.example.engine.SttSource
-import com.example.model.ActionPlan
 import com.example.model.FeatureGateState
-import com.example.model.MicGateAction
 import com.example.model.UserPreferences
-import com.example.model.VoicePipelineState
-import com.example.ui.PendingConfirmationState
 import com.example.ui.VoiceHubUiState
-import com.example.ui.components.StatusPill
 import com.example.ui.components.TonalCard
 import com.example.ui.theme.MonoSmallStyle
 import com.example.ui.theme.forBilingualText
-import kotlin.math.ceil
-import kotlin.math.roundToInt
 
 @Composable
 fun VoiceHubScreen(
@@ -116,9 +74,14 @@ fun VoiceHubScreen(
     preferences: UserPreferences,
     featureGates: FeatureGateState,
     isVoiceServiceRunning: Boolean,
+    audioDb: Float = -60f,
+    isVadOpen: Boolean = false,
     onMicOrbClick: () -> Unit,
+    onToggleVoiceService: () -> Unit,
     onKillPipeline: () -> Unit,
     onQuickIntent: (String) -> Unit,
+    onSelectDisambiguatedContact: (MatchedContact) -> Unit,
+    onDismissContactDisambiguation: () -> Unit,
     onConfirmAction: () -> Unit,
     onManualLaunchAction: () -> Unit,
     onCancelAction: () -> Unit,
@@ -134,6 +97,33 @@ fun VoiceHubScreen(
         contract = ActivityResultContracts.RequestPermission()
     ) {
         onPermissionsChanged()
+    }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) {
+        onToggleVoiceService()
+    }
+    val contactsPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) {
+        onPermissionsChanged()
+    }
+    val hasContactsPermission = ContextCompat.checkSelfPermission(
+        context,
+        Manifest.permission.READ_CONTACTS
+    ) == PackageManager.PERMISSION_GRANTED
+    val startOrStopVoiceService: () -> Unit = {
+        if (!isVoiceServiceRunning &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            onToggleVoiceService()
+        }
     }
     val openOverlaySettings: () -> Unit = {
         runCatching {
@@ -377,298 +367,102 @@ fun VoiceHubScreen(
                 }
             }
 
-            // Centerpiece: Pulsating Voice Orb + Synchronized Transcript Box
-            TonalCard(
-                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                cornerRadius = 24.dp
+            // Background Listener & Optional Contacts Row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Column(
+                Surface(
+                    shape = CircleShape,
+                    color = if (isVoiceServiceRunning) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainer
+                    },
+                    border = BorderStroke(
+                        1.dp,
+                        if (isVoiceServiceRunning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                    ),
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 22.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .clip(CircleShape)
+                        .clickable { startOrStopVoiceService() }
+                        .testTag("btn_toggle_voice_service")
                 ) {
-                    // Pipeline state + Live/Simulated badge + one-tap Kill Switch
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                     ) {
-                        val stateColor = when (uiState.pipelineState) {
-                            is VoicePipelineState.Error -> MaterialTheme.colorScheme.error
-                            is VoicePipelineState.Done -> MaterialTheme.colorScheme.primary
-                            VoicePipelineState.AwaitingConfirm -> MaterialTheme.colorScheme.secondary
-                            VoicePipelineState.Idle -> MaterialTheme.colorScheme.onSurfaceVariant
-                            else -> MaterialTheme.colorScheme.primary
-                        }
-                        val stateContainer = when (uiState.pipelineState) {
-                            is VoicePipelineState.Error -> MaterialTheme.colorScheme.errorContainer
-                            is VoicePipelineState.Done -> MaterialTheme.colorScheme.primaryContainer
-                            VoicePipelineState.AwaitingConfirm -> MaterialTheme.colorScheme.secondaryContainer
-                            VoicePipelineState.Idle -> MaterialTheme.colorScheme.surfaceContainerHigh
-                            else -> MaterialTheme.colorScheme.primaryContainer
-                        }
-                        StatusPill(
-                            text = uiState.pipelineState.label,
-                            containerColor = stateContainer,
-                            contentColor = stateColor,
-                            borderColor = stateColor.copy(alpha = 0.45f)
-                        )
-                        val displayedSource = if (uiState.isListening) {
-                            uiState.sttSource
-                        } else {
-                            featureGates.activeSttSource
-                        }
-                        val sourceContainer = when (displayedSource) {
-                            SttSource.NATIVE_TINY_ASR -> MaterialTheme.colorScheme.primaryContainer
-                            SttSource.SYSTEM_STT -> MaterialTheme.colorScheme.tertiaryContainer
-                            SttSource.SIMULATED -> MaterialTheme.colorScheme.surfaceContainerHigh
-                        }
-                        val sourceContent = when (displayedSource) {
-                            SttSource.NATIVE_TINY_ASR -> MaterialTheme.colorScheme.onPrimaryContainer
-                            SttSource.SYSTEM_STT -> MaterialTheme.colorScheme.onTertiaryContainer
-                            SttSource.SIMULATED -> MaterialTheme.colorScheme.secondary
-                        }
-                        val sourceBorder = when (displayedSource) {
-                            SttSource.NATIVE_TINY_ASR -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-                            SttSource.SYSTEM_STT -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.5f)
-                            SttSource.SIMULATED -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)
-                        }
-                        StatusPill(
-                            text = displayedSource.badgeLabel,
-                            containerColor = sourceContainer,
-                            contentColor = sourceContent,
-                            borderColor = sourceBorder
+                        Text(
+                            text = if (isVoiceServiceRunning) "Listener ON" else "Start Listener",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (isVoiceServiceRunning) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                            maxLines = 2
                         )
                     }
-
-                    // Inline Mic / Language Gate Banner
-                    featureGates.micGateReason?.let { reason ->
-                        val isHardLocked = !featureGates.isMicEnabled
-                        TonalCard(
-                            containerColor = if (isHardLocked) {
-                                MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f)
-                            } else {
-                                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
-                            },
-                            borderColor = if (isHardLocked) {
-                                MaterialTheme.colorScheme.error.copy(alpha = 0.5f)
-                            } else {
-                                MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f)
-                            },
-                            cornerRadius = 14.dp
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.WarningAmber,
-                                    contentDescription = "Voice gate notice",
-                                    tint = if (isHardLocked) {
-                                        MaterialTheme.colorScheme.onErrorContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.onSecondaryContainer
-                                    },
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Text(
-                                    text = reason,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (isHardLocked) {
-                                        MaterialTheme.colorScheme.onErrorContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.onSecondaryContainer
-                                    },
-                                    modifier = Modifier.weight(1f)
-                                )
-                                when (featureGates.micGateAction) {
-                                    MicGateAction.GRANT_MIC_PERMISSION -> {
-                                        Button(
-                                            onClick = { micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) },
-                                            shape = CircleShape,
-                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                                            modifier = Modifier
-                                                .heightIn(min = 48.dp)
-                                                .testTag("btn_gate_grant_mic")
-                                        ) {
-                                            Text(
-                                                text = "Grant Mic",
-                                                style = MaterialTheme.typography.labelLarge,
-                                                maxLines = 1
-                                            )
-                                        }
-                                    }
-                                    MicGateAction.GO_TO_MODELS -> {
-                                        Button(
-                                            onClick = onNavigateToModels,
-                                            shape = CircleShape,
-                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                                            modifier = Modifier
-                                                .heightIn(min = 48.dp)
-                                                .testTag("btn_gate_go_models")
-                                        ) {
-                                            Text(
-                                                text = "Models",
-                                                style = MaterialTheme.typography.labelLarge,
-                                                maxLines = 1
-                                            )
-                                        }
-                                    }
-                                    MicGateAction.NONE -> Unit
-                                }
-                            }
+                }
+                Surface(
+                    shape = CircleShape,
+                    color = if (hasContactsPermission) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainer
+                    },
+                    border = BorderStroke(
+                        1.dp,
+                        if (hasContactsPermission) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outlineVariant
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .clip(CircleShape)
+                        .clickable(enabled = !hasContactsPermission) {
+                            contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
                         }
-                    }
-
-                    PulsingVoiceOrb(
-                        isListening = uiState.isListening,
-                        enabled = featureGates.isMicEnabled,
-                        onClick = onMicOrbClick
-                    )
-
-                    Text(
-                        text = when {
-                            !featureGates.isMicEnabled -> "ድምፅ ተቆልፏል / Voice Gated"
-                            uiState.isListening -> "እያዳመጠ ነው... / Listening..."
-                            else -> "ለመናገር ይጫኑ / Tap to Speak"
-                        },
-                        style = MaterialTheme.typography.headlineSmall.forBilingualText("ለመናገር"),
-                        color = if (featureGates.isMicEnabled) {
-                            MaterialTheme.colorScheme.onSurface
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        textAlign = TextAlign.Center
-                    )
-
-                    if (uiState.pipelineState.isActive || isVoiceServiceRunning) {
-                        Button(
-                            onClick = onKillPipeline,
-                            shape = CircleShape,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.errorContainer,
-                                contentColor = MaterialTheme.colorScheme.onErrorContainer
-                            ),
-                            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("btn_kill_pipeline")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.StopCircle,
-                                contentDescription = "Stop voice pipeline",
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "አቁም / Stop Pipeline",
-                                style = MaterialTheme.typography.labelLarge.forBilingualText("አቁም")
-                            )
-                        }
-                    }
-
-                    // Live Local Transcript Box
-                    TonalCard(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                        cornerRadius = 12.dp
+                        .testTag("btn_grant_contacts")
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                     ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "Live Local Transcript",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Text(
-                                    text = uiState.tierLatencyTag,
-                                    style = MonoSmallStyle,
-                                    color = MaterialTheme.colorScheme.secondary
-                                )
-                            }
-                            Text(
-                                text = uiState.transcriptText,
-                                style = MaterialTheme.typography.bodyLarge.forBilingualText(uiState.transcriptText),
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            HorizontalDivider(
-                                color = MaterialTheme.colorScheme.outlineVariant,
-                                thickness = 1.dp
-                            )
-                            Text(
-                                text = uiState.extractedIntentText,
-                                style = MaterialTheme.typography.labelLarge.forBilingualText(
-                                    uiState.extractedIntentText
-                                ),
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
+                        Text(
+                            text = if (hasContactsPermission) "Contacts Ready" else "Match Contacts",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (hasContactsPermission) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 2
+                        )
                     }
                 }
             }
 
-            // Quick Deterministic Action Shortcuts (2x3 Grid)
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "ፈጣን ትዕዛዞች / Quick Intents",
-                        style = MaterialTheme.typography.titleMedium.forBilingualText("ፈጣን"),
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = "Tap to simulate",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+            VoiceOrbSection(
+                uiState = uiState,
+                featureGates = featureGates,
+                isVoiceServiceRunning = isVoiceServiceRunning,
+                audioDb = audioDb,
+                isVadOpen = isVadOpen,
+                vadThresholdDb = preferences.vadSensitivityDb,
+                onMicOrbClick = onMicOrbClick,
+                onKillPipeline = onKillPipeline,
+                onGrantMicPermission = { micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) },
+                onNavigateToModels = onNavigateToModels
+            )
 
-                val tiles = listOf(
-                    QuickIntentSpec(Icons.Filled.Call, MaterialTheme.colorScheme.primary, "ስልክ", "Call Contact", "ለአበበ ደውል", "ለአበበ ደውል", "tile_call"),
-                    QuickIntentSpec(Icons.Filled.Sms, MaterialTheme.colorScheme.primary, "መልዕክት", "Send SMS", "ለኤልሳ ላክ", "መልዕክት ለኤልሳ ላክ፡ ሰላም ነው", "tile_sms"),
-                    QuickIntentSpec(Icons.Filled.AccountBalanceWallet, MaterialTheme.colorScheme.secondary, "ቴሌብር", "Open Telebirr", "ቴሌብር ክፈት", "ቴሌብር ክፈት", "tile_telebirr"),
-                    QuickIntentSpec(Icons.Filled.Alarm, MaterialTheme.colorScheme.primary, "ማንቂያ", "Set Alarm", "12፡30 አድርግ", "ማንቂያ ሰዓት 12፡30 አድርግ", "tile_alarm"),
-                    QuickIntentSpec(Icons.Filled.FlashlightOn, MaterialTheme.colorScheme.tertiary, "ፍላሽ", "Flashlight", "ፍላሽ አብራ", "ፍላሽ አብራ", "tile_flash"),
-                    QuickIntentSpec(Icons.Filled.EditNote, MaterialTheme.colorScheme.primary, "ማስታወሻ", "Take Note", "ማስታወሻ ያዝ", "ማስታወሻ ያዝ፡ ስብሰባ አለኝ", "tile_note")
-                )
+            QuickIntentGrid(onQuickIntent = onQuickIntent)
 
-                tiles.chunked(2).forEach { pair ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        pair.forEach { tile ->
-                            QuickIntentTile(
-                                spec = tile,
-                                onClick = { onQuickIntent(tile.transcript) },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Dynamic bottom clearance so Quick Intents never hide behind docked overlays
             Spacer(modifier = Modifier.height(extraScrollBottomPadding))
         }
 
-        // Docked Bottom Area: 5s Safety Confirmation Card or Execution Banner (never clips Quick Intents)
+        // Docked Bottom Area: 5s Safety Confirmation Card or Execution Banner
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -722,7 +516,8 @@ fun VoiceHubScreen(
                     }
                     TonalCard(
                         containerColor = container,
-                        borderColor = border
+                        borderColor = border,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
                     ) {
                         Row(
                             modifier = Modifier
@@ -765,7 +560,6 @@ fun VoiceHubScreen(
             }
         }
 
-        // Draggable Snap-to-Edge Floating Overlay Preview Bubble with Dismiss X
         AnimatedVisibility(
             visible = uiState.showFloatingOverlayPreview,
             enter = fadeIn(tween(180)),
@@ -782,494 +576,14 @@ fun VoiceHubScreen(
                 onDismiss = onHideOverlayPreview
             )
         }
-    }
-}
 
-@Composable
-private fun DraggableOverlayBubble(
-    containerWidthPx: Float,
-    containerHeightPx: Float,
-    edgeMarginPx: Float,
-    bottomReservePx: Float,
-    isMicEnabled: Boolean,
-    onTapToSpeak: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    var bubbleSize by remember { mutableStateOf(IntSize.Zero) }
-    var isDragging by remember { mutableStateOf(false) }
-    var snappedRight by remember { mutableStateOf(true) }
-    var rawX by remember { mutableFloatStateOf(-1f) }
-    var rawY by remember { mutableFloatStateOf(-1f) }
-
-    val minX = edgeMarginPx
-    val maxX = (containerWidthPx - bubbleSize.width - edgeMarginPx).coerceAtLeast(minX)
-    val minY = edgeMarginPx
-    val maxY = (containerHeightPx - bubbleSize.height - bottomReservePx).coerceAtLeast(minY)
-
-    val restX = if (snappedRight) maxX else minX
-    val restY = if (rawY < 0f) maxY else rawY.coerceIn(minY, maxY)
-
-    val targetOffset = if (isDragging && rawX >= 0f && rawY >= 0f) {
-        IntOffset(rawX.coerceIn(minX, maxX).roundToInt(), rawY.coerceIn(minY, maxY).roundToInt())
-    } else {
-        IntOffset(restX.roundToInt(), restY.roundToInt())
-    }
-
-    val animatedOffset by animateIntOffsetAsState(
-        targetValue = targetOffset,
-        animationSpec = if (isDragging) {
-            spring(stiffness = Spring.StiffnessHigh)
-        } else {
-            spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow)
-        },
-        label = "overlaySnap"
-    )
-
-    Box(modifier = Modifier.fillMaxSize()) {
-        Surface(
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.primaryContainer,
-            border = BorderStroke(2.dp, MaterialTheme.colorScheme.secondary),
-            modifier = Modifier
-                .offset { animatedOffset }
-                .onSizeChanged { bubbleSize = it }
-                .pointerInput(containerWidthPx, containerHeightPx, bottomReservePx, bubbleSize) {
-                    detectDragGestures(
-                        onDragStart = {
-                            isDragging = true
-                            rawX = if (rawX < 0f) restX else rawX.coerceIn(minX, maxX)
-                            rawY = if (rawY < 0f) restY else rawY.coerceIn(minY, maxY)
-                        },
-                        onDrag = { change, dragAmount ->
-                            change.consume()
-                            rawX = (rawX + dragAmount.x).coerceIn(minX, maxX)
-                            rawY = (rawY + dragAmount.y).coerceIn(minY, maxY)
-                        },
-                        onDragEnd = {
-                            isDragging = false
-                            val centerX = rawX + bubbleSize.width / 2f
-                            snappedRight = centerX >= containerWidthPx / 2f
-                            rawX = if (snappedRight) maxX else minX
-                            rawY = rawY.coerceIn(minY, maxY)
-                        },
-                        onDragCancel = {
-                            isDragging = false
-                        }
-                    )
-                }
-                .testTag("floating_overlay_bubble")
-        ) {
-            Row(
-                modifier = Modifier.padding(start = 8.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .alpha(if (isMicEnabled) 1f else 0.55f)
-                        .clickable(enabled = isMicEnabled) { onTapToSpeak() }
-                        .padding(vertical = 4.dp, horizontal = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.GraphicEq,
-                            contentDescription = "Overlay voice trigger",
-                            tint = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                    Column {
-                        Text(
-                            text = "Negarit Overlay",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
-                        Text(
-                            text = "Tap • Drag to snap",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                }
-
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.testTag("btn_close_overlay_bubble")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Close,
-                        contentDescription = "Hide floating overlay preview",
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun PulsingVoiceOrb(
-    isListening: Boolean,
-    enabled: Boolean = true,
-    onClick: () -> Unit
-) {
-    val infinite = rememberInfiniteTransition(label = "orbPulse")
-    val ringScale by infinite.animateFloat(
-        initialValue = 1f,
-        targetValue = 1.42f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "ringScale"
-    )
-    val ringAlpha by infinite.animateFloat(
-        initialValue = 0.55f,
-        targetValue = 0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1200, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "ringAlpha"
-    )
-
-    Box(
-        modifier = Modifier
-            .size(136.dp)
-            .alpha(if (enabled) 1f else 0.45f),
-        contentAlignment = Alignment.Center
-    ) {
-        if (isListening && enabled) {
-            Box(
-                modifier = Modifier
-                    .size(112.dp)
-                    .scale(ringScale)
-                    .alpha(ringAlpha)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primary)
+        uiState.contactDisambiguation?.let { pending ->
+            ContactDisambiguationSheet(
+                query = pending.query,
+                matches = pending.matches,
+                onSelect = onSelectDisambiguatedContact,
+                onDismiss = onDismissContactDisambiguation
             )
-        }
-        Surface(
-            shape = CircleShape,
-            color = if (enabled) {
-                MaterialTheme.colorScheme.primaryContainer
-            } else {
-                MaterialTheme.colorScheme.surfaceContainerHighest
-            },
-            border = BorderStroke(
-                2.dp,
-                when {
-                    !enabled -> MaterialTheme.colorScheme.outlineVariant
-                    isListening -> MaterialTheme.colorScheme.secondary
-                    else -> MaterialTheme.colorScheme.primary
-                }
-            ),
-            modifier = Modifier
-                .size(112.dp)
-                .clip(CircleShape)
-                .clickable(enabled = enabled) { onClick() }
-                .testTag("btn_voice_orb")
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                when {
-                    !enabled -> Icon(
-                        imageVector = Icons.Filled.MicOff,
-                        contentDescription = "Microphone gated",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(38.dp)
-                    )
-                    isListening -> AnimatedWaveformBars()
-                    else -> Icon(
-                        imageVector = Icons.Filled.Mic,
-                        contentDescription = "Tap to Speak",
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(40.dp)
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun AnimatedWaveformBars() {
-    val infinite = rememberInfiniteTransition(label = "wave")
-    val barHeights = listOf(0, 100, 220, 140, 280).mapIndexed { index, delayMs ->
-        infinite.animateFloat(
-            initialValue = 0.35f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 520, delayMillis = delayMs, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "bar$index"
-        )
-    }
-
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.height(34.dp)
-    ) {
-        barHeights.forEachIndexed { i, anim ->
-            val color = if (i % 2 == 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary
-            Box(
-                modifier = Modifier
-                    .width(5.dp)
-                    .height((28f * anim.value).dp.coerceAtLeast(6.dp))
-                    .clip(CircleShape)
-                    .background(color)
-            )
-        }
-    }
-}
-
-@Composable
-private fun SafetyConfirmationCard(
-    state: PendingConfirmationState,
-    onConfirm: () -> Unit,
-    onManualLaunch: () -> Unit,
-    onCancel: () -> Unit
-) {
-    val fraction = (state.remainingSeconds / state.totalSeconds).coerceIn(0f, 1f)
-    val secsLeft = ceil(state.remainingSeconds).toInt().coerceAtLeast(1)
-    val allowManualAppLaunch = state.isHardBlockedByPolicy && state.plan is ActionPlan.LaunchAppIntent
-
-    TonalCard(
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-        borderColor = if (state.isHardBlockedByPolicy) {
-            MaterialTheme.colorScheme.error
-        } else {
-            MaterialTheme.colorScheme.secondary
-        },
-        borderWidth = 2.dp,
-        cornerRadius = 20.dp
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top
-            ) {
-                Row(
-                    modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.Top
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Shield,
-                        contentDescription = "Safety confirmation",
-                        tint = if (state.isHardBlockedByPolicy) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary,
-                        modifier = Modifier.size(22.dp)
-                    )
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = if (state.isHardBlockedByPolicy) {
-                                "የባንክ/ደህንነት ገደብ / Safety Gate"
-                            } else {
-                                "እርምጃውን ያረጋግጡ / Confirm Action"
-                            },
-                            style = MaterialTheme.typography.titleMedium.forBilingualText("እርምጃውን"),
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = state.plan.englishSummary,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = if (state.isHardBlockedByPolicy) {
-                                MaterialTheme.colorScheme.error
-                            } else {
-                                MaterialTheme.colorScheme.secondary
-                            }
-                        )
-                        if (state.isHardBlockedByPolicy) {
-                            Text(
-                                text = if (allowManualAppLaunch) {
-                                    "Automated voice control is blocked. You can cancel or explicitly open this app manually."
-                                } else {
-                                    "Automated execution is hard-blocked for USSD, password, PIN, or banking protection."
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "${secsLeft}s",
-                    style = MonoSmallStyle,
-                    color = MaterialTheme.colorScheme.tertiary
-                )
-            }
-
-            // Countdown Progress Track
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(8.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.surfaceContainerLowest)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(fraction)
-                        .height(8.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (state.isHardBlockedByPolicy) {
-                                MaterialTheme.colorScheme.error
-                            } else {
-                                MaterialTheme.colorScheme.secondary
-                            }
-                        )
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Button(
-                    onClick = onCancel,
-                    shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.errorContainer,
-                        contentColor = MaterialTheme.colorScheme.onErrorContainer
-                    ),
-                    contentPadding = PaddingValues(vertical = 12.dp, horizontal = 12.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .testTag("btn_confirm_cancel")
-                ) {
-                    Text(
-                        text = "ሰርዝ / CANCEL",
-                        style = MaterialTheme.typography.labelLarge.forBilingualText("ሰርዝ"),
-                        maxLines = 1
-                    )
-                }
-                if (allowManualAppLaunch) {
-                    Button(
-                        onClick = onManualLaunch,
-                        shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-                        ),
-                        contentPadding = PaddingValues(vertical = 12.dp, horizontal = 10.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("btn_manual_launch")
-                    ) {
-                        Text(
-                            text = "Open Manually",
-                            style = MaterialTheme.typography.labelLarge,
-                            maxLines = 1
-                        )
-                    }
-                } else {
-                    Button(
-                        onClick = onConfirm,
-                        enabled = !state.isHardBlockedByPolicy,
-                        shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                            disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                            disabledContentColor = MaterialTheme.colorScheme.error
-                        ),
-                        contentPadding = PaddingValues(vertical = 12.dp, horizontal = 12.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("btn_confirm_ok")
-                    ) {
-                        Text(
-                            text = if (state.isHardBlockedByPolicy) "BLOCKED" else "አረጋግጥ / CONFIRM",
-                            style = MaterialTheme.typography.labelLarge.forBilingualText("አረጋግጥ"),
-                            maxLines = 1
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-private data class QuickIntentSpec(
-    val icon: ImageVector,
-    val iconTint: Color,
-    val badgeAm: String,
-    val titleEn: String,
-    val subtitleAm: String,
-    val transcript: String,
-    val testTag: String
-)
-
-@Composable
-private fun QuickIntentTile(
-    spec: QuickIntentSpec,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        modifier = modifier
-            .heightIn(min = 98.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .clickable { onClick() }
-            .testTag(spec.testTag),
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = spec.icon,
-                    contentDescription = spec.titleEn,
-                    tint = spec.iconTint,
-                    modifier = Modifier.size(22.dp)
-                )
-                Text(
-                    text = spec.badgeAm,
-                    style = MaterialTheme.typography.labelSmall.forBilingualText(spec.badgeAm),
-                    color = MaterialTheme.colorScheme.secondary
-                )
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(
-                    text = spec.titleEn,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = spec.subtitleAm,
-                    style = MaterialTheme.typography.bodySmall.forBilingualText(spec.subtitleAm),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1
-                )
-            }
         }
     }
 }

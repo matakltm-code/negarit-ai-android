@@ -18,9 +18,14 @@ data class ModelCatalogEntry(
     val isAvailable: Boolean = true,
     val isComingSoon: Boolean = false,
     val licenseNote: String = "",
-    val hasLiveUrl: Boolean = false
+    val hasLiveUrl: Boolean = false,
+    val modelVersion: String = "1.0.0",
+    val ed25519SignatureBase64: String = "",
+    val ed25519PublicKeyBase64: String = ""
 ) {
     val sizeMb: Double get() = sizeBytes / (1024.0 * 1024.0)
+    val hasEd25519Pin: Boolean
+        get() = ed25519SignatureBase64.isNotBlank() && ed25519PublicKeyBase64.isNotBlank()
 }
 
 sealed interface DownloadState {

@@ -1,11 +1,12 @@
 package com.example
 
+import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.fragment.app.FragmentActivity
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -23,7 +25,11 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -43,30 +49,66 @@ import com.example.ui.screens.ModelManagerScreen
 import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.VoiceHubScreen
+import com.example.service.NegaritOverlayService
 import com.example.ui.theme.NegaritTheme
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
+    private var pendingOverlayVoiceTrigger = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
         )
+        pendingOverlayVoiceTrigger = intent?.getBooleanExtra(NegaritOverlayService.EXTRA_START_VOICE_CAPTURE, false) == true
         val appContainer = (application as NegaritApplication).container
         setContent {
             NegaritTheme {
                 val vm: NegaritViewModel = viewModel(factory = NegaritViewModel.factory(appContainer))
+                LaunchedEffect(pendingOverlayVoiceTrigger) {
+                    if (pendingOverlayVoiceTrigger) {
+                        pendingOverlayVoiceTrigger = false
+                        vm.startVoiceCapture()
+                    }
+                }
                 NegaritApp(viewModel = vm)
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.getBooleanExtra(NegaritOverlayService.EXTRA_START_VOICE_CAPTURE, false)) {
+            pendingOverlayVoiceTrigger = true
         }
     }
 }
 
 @Composable
 fun NegaritApp(viewModel: NegaritViewModel) {
+    val onboardingComplete by viewModel.onboardingCompleteResolved.collectAsStateWithLifecycle()
+    val resolvedOnboarding = onboardingComplete
+    if (resolvedOnboarding == null) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+                .testTag("app_startup_loader")
+                .semantics { contentDescription = "Loading Negarit AI preferences" },
+            contentAlignment = Alignment.Center
+        ) {
+            CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+        }
+        return
+    }
+
+    val startDestination = remember {
+        if (resolvedOnboarding) Route.DASHBOARD else Route.ONBOARDING
+    }
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
-    val currentRoute = backStackEntry?.destination?.route ?: Route.ONBOARDING
+    val currentRoute = backStackEntry?.destination?.route ?: startDestination
 
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
     val voiceState by viewModel.voiceState.collectAsStateWithLifecycle()
@@ -75,6 +117,8 @@ fun NegaritApp(viewModel: NegaritViewModel) {
     val historyRecords by viewModel.commandHistory.collectAsStateWithLifecycle()
     val offlineNotes by viewModel.offlineNotes.collectAsStateWithLifecycle()
     val isVoiceServiceRunning by viewModel.isVoiceServiceRunning.collectAsStateWithLifecycle()
+    val audioDb by viewModel.audioDb.collectAsStateWithLifecycle()
+    val isVadOpen by viewModel.isVadOpen.collectAsStateWithLifecycle()
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, viewModel) {
@@ -131,17 +175,7 @@ fun NegaritApp(viewModel: NegaritViewModel) {
             if (isMainShell) {
                 NegaritBottomNavBar(
                     currentRoute = currentRoute,
-                    onNavigate = { targetRoute ->
-                        if (targetRoute != currentRoute) {
-                            navController.navigate(targetRoute) {
-                                popUpTo(navController.graph.findStartDestination().id) {
-                                    saveState = true
-                                }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        }
-                    }
+                    onNavigate = navigateToTab
                 )
             }
         }
@@ -153,7 +187,7 @@ fun NegaritApp(viewModel: NegaritViewModel) {
         ) {
             NavHost(
                 navController = navController,
-                startDestination = Route.ONBOARDING,
+                startDestination = startDestination,
                 enterTransition = { fadeIn(tween(180)) },
                 exitTransition = { fadeOut(tween(140)) }
             ) {
@@ -177,9 +211,14 @@ fun NegaritApp(viewModel: NegaritViewModel) {
                         preferences = preferences,
                         featureGates = featureGates,
                         isVoiceServiceRunning = isVoiceServiceRunning,
+                        audioDb = audioDb,
+                        isVadOpen = isVadOpen,
                         onMicOrbClick = viewModel::startVoiceCapture,
+                        onToggleVoiceService = viewModel::toggleSystemVoiceService,
                         onKillPipeline = viewModel::killVoicePipeline,
                         onQuickIntent = viewModel::triggerQuickIntent,
+                        onSelectDisambiguatedContact = viewModel::selectDisambiguatedContact,
+                        onDismissContactDisambiguation = viewModel::dismissContactDisambiguation,
                         onConfirmAction = { viewModel.confirmPendingAction(allowManualLaunch = false) },
                         onManualLaunchAction = { viewModel.confirmPendingAction(allowManualLaunch = true) },
                         onCancelAction = viewModel::cancelPendingAction,

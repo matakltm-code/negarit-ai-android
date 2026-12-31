@@ -62,13 +62,18 @@ class AsrController(
     fun transcribe(
         source: SttSource,
         language: AppLanguage,
-        sampleIndex: Int
+        sampleIndex: Int,
+        vadSensitivityDb: Int = -32
     ): Flow<AsrPartialResult> {
         return when (source) {
             SttSource.SIMULATED -> nativeEngine.transcribeStream(pcmFlow = null, sampleIndex = sampleIndex)
             SttSource.NATIVE_TINY_ASR -> {
                 if (nativeEngine.isNativeLoaded) {
-                    nativeEngine.transcribeStream(pcmFlow = null, sampleIndex = sampleIndex)
+                    val livePcmFlow = pcmRecorder.pcmFrameFlow(
+                        durationMs = 6_000L,
+                        vadThresholdDb = vadSensitivityDb
+                    )
+                    nativeEngine.transcribeStream(pcmFlow = livePcmFlow, sampleIndex = sampleIndex)
                 } else {
                     emptyFlow()
                 }

@@ -40,6 +40,9 @@ class TtsFeedbackManager(private val context: Context) {
     private var engineReady: Boolean = false
 
     @Volatile
+    private var engineInitializing: Boolean = false
+
+    @Volatile
     private var currentLanguage: AppLanguage = AppLanguage.AMHARIC
 
     @Volatile
@@ -58,9 +61,15 @@ class TtsFeedbackManager(private val context: Context) {
         initEngine()
     }
 
+    @Synchronized
     private fun initEngine() {
+        if (tts != null || engineInitializing) return
+        engineInitializing = true
+        _status.value = TtsAvailabilityStatus.INITIALIZING
+        _statusDetail.value = "Checking device TTS voice packs..."
         runCatching {
             val instance = TextToSpeech(context.applicationContext) { initCode ->
+                engineInitializing = false
                 engineReady = initCode == TextToSpeech.SUCCESS
                 if (engineReady) {
                     attachProgressListener()
@@ -72,9 +81,19 @@ class TtsFeedbackManager(private val context: Context) {
             }
             tts = instance
         }.onFailure {
+            engineInitializing = false
             engineReady = false
             _status.value = TtsAvailabilityStatus.UNAVAILABLE
             _statusDetail.value = "Could not initialize Android TTS engine"
+        }
+    }
+
+    /**
+     * Re-initializes the Android TTS engine if it was previously released while idle.
+     */
+    fun ensureInitialized() {
+        if (currentEnabled && tts == null && !engineInitializing) {
+            initEngine()
         }
     }
 
@@ -118,9 +137,21 @@ class TtsFeedbackManager(private val context: Context) {
             return
         }
         val engine = tts
-        if (!engineReady || engine == null) {
-            _status.value = TtsAvailabilityStatus.UNAVAILABLE
-            _statusDetail.value = "TTS engine unavailable on this device"
+        if (engine == null) {
+            initEngine()
+            return
+        }
+        if (!engineReady) {
+            _status.value = if (engineInitializing) {
+                TtsAvailabilityStatus.INITIALIZING
+            } else {
+                TtsAvailabilityStatus.UNAVAILABLE
+            }
+            _statusDetail.value = if (engineInitializing) {
+                "Initializing Android TTS engine..."
+            } else {
+                "TTS engine unavailable on this device"
+            }
             return
         }
 
@@ -201,11 +232,30 @@ class TtsFeedbackManager(private val context: Context) {
         abandonAudioFocus()
     }
 
+    /**
+     * Releases the underlying TextToSpeech binding when idle (e.g., app moved to background
+     * or under memory pressure). Calling [refreshState] or [speak] lazily re-initializes it.
+     */
+    @Synchronized
+    fun releaseIfIdle(): Boolean {
+        if (_isSpeaking.value) return false
+        val engine = tts ?: return false
+        abandonAudioFocus()
+        runCatching { engine.stop() }
+        runCatching { engine.shutdown() }
+        tts = null
+        engineReady = false
+        engineInitializing = false
+        return true
+    }
+
+    @Synchronized
     fun shutdown() {
         stop()
         runCatching { tts?.shutdown() }
         tts = null
         engineReady = false
+        engineInitializing = false
     }
 
     private fun requestAudioFocus() {

@@ -176,10 +176,10 @@ fun StatusPill(
             style = MaterialTheme.typography.labelSmall.copy(
                 fontFamily = if (text.any { it in '\u1200'..'\u137F' }) NotoSansEthiopicFamily else RedHatTextFamily,
                 fontSize = 11.sp,
-                lineHeight = 18.sp
+                lineHeight = 20.sp
             ),
             color = contentColor,
-            maxLines = 1,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )
     }
