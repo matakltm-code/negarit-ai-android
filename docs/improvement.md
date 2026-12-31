@@ -1,10 +1,11 @@
 # Negarit AI — Project Analysis & Improvement Roadmap
 
-A codebase-grounded audit of **Negarit AI (`ነጋሪት ድምፅ ረዳት`)** covering real runtime gaps, security hardening, offline AI readiness, Amharic/Ethiopian UX, test coverage, architecture modularity, and CI/CD polish. Every item references the exact file or component observed in the current repository.
+A refreshed, codebase-grounded audit of **Negarit AI (`ነጋሪት ድምፅ ረዳት`)** updated against the current repository implementation. It records what has been completed since the previous audit, tracks remaining runtime/security/AI gaps, flags newly emerged maintainability hotspots, and orders next steps into practical execution waves. Every item references the exact file or symbol observed on disk.
 
 **Current Snapshot**
-- **Source Footprint:** ~6,444 total lines across 20 Kotlin files, 2 test files, 2 GitHub Actions workflows, 1 Python 16 KB alignment script, and docs.
-- **Build & CI Status:** Compiles cleanly on Kotlin/Compose/AGP 9.1.1 (`applicationId = com.aistudio.negaritai.kxmpzq`, `namespace = com.example`, Gradle 9.3.1, Temurin JDK 21). Stage 1 & Stage 2 CI checks and the release pipeline are wired using the runner's preinstalled Android SDK.
+- **Source Footprint:** **~11,706 total lines** across 25 Kotlin source files, 3 test files (12 substantive JVM unit tests + 2 starter tests), 3 GitHub Actions workflows (`pr-checks.yml`, `ci-checks.yml`, `release.yml`), and 1 Python 16 KB ELF alignment audit script (up from ~6,444 lines in the previous audit).
+- **Build & Test Status:** Compiles cleanly with Kotlin/Compose/AGP 9.1.1 (`applicationId = com.aistudio.negaritai.kxmpzq`, `namespace = com.example`, `minSdk = 24`, `targetSdk = 37`, `compileSdk = 37`, Gradle 9.3.1, Temurin JDK 21). `./gradlew :app:testDebugUnitTest` passes.
+- **Core Architecture:** `AppContainer` manual DI (`NegaritApplication`), `AsrController` (3-backend STT), `TtsFeedbackManager` (state-driven Android TTS), `ResumableModelDownloader` (OkHttp HTTP `Range` `206`/`200` + SHA-256 + atomic rename), `FeatureGateCalculator` (single reactive gate state), Room v2 (`MIGRATION_1_2`) + DataStore persistence, and Material 3 dark theme with Noto Sans Ethiopic typography.
 
 **Priority Legend**
 - **P0 — Critical / Production Blocker:** Must fix before shipping to real users or Google Play.
@@ -14,108 +15,124 @@ A codebase-grounded audit of **Negarit AI (`ነጋሪት ድምፅ ረዳት`)**
 
 ---
 
-## 1. Real Bugs & Functional Gaps (Fix First)
+## 0. Completed Since Previous Audit
+
+| Previous Item | Status | Current Implementation (Observed) |
+| --- | --- | --- |
+| **Downloader disconnected from ViewModel** | ✅ **Done** | `NegaritViewModel` now calls `ResumableModelDownloader.download(...)` in Live mode (with an explicit `Simulated Demo Mode` toggle). Every downloadable model (`amharic_tiny_asr_int4`, `gemma_3_270m_compact`, `gemma_3_1b_it_litert`) has an independent state machine (`Idle`, `Downloading` with MB/s + ETA, `Paused` preserving `.part`, `Verifying` SHA-256 spinner, `Ready` with `Test`/`Re-verify`/`Delete`, and `Failed` with `Retry`/`Cancel`). `Cancel` aborts the active OkHttp `Call`, deletes `.part`, and resets to `Idle`. |
+| **Hardcoded device storage** | ✅ **Done** | `ModelManagerScreen.kt` uses real `StatFs(context.filesDir.absolutePath)` via `ResumableModelDownloader` and `computeDirectoryFootprintBytes()`. |
+| **Saved notes had no viewer UI** | ✅ **Done** | `CommandHistoryScreen.kt` now includes a `Commands` / `Notes` tab with full add, edit, delete, copy, and share CRUD backed by `LocalNoteDao` (plus Room `MIGRATION_1_2` adding `auditSource`). |
+| **TTS lifecycle & locale detection** | ✅ **Done** | `TtsFeedbackManager.kt` replaced the inline `TextToSpeech` inside `ActionExecutor`. It checks `isLanguageAvailable()` for `am-ET`/`en-US`/`om-ET`/`ti-ET`, manages `AudioFocus` (`USAGE_ASSISTANCE_ACCESSIBILITY`) and `UtteranceProgressListener`, supports optional English fallback, surfaces live status in Settings (`Ready`, `No voice installed`, `TTS unavailable`, `Disabled`), and adds a one-tap `Install Voice Pack` action. |
+| **Real STT fallback & source honesty** | ✅ **Done** | `AsrController.kt` coordinates three explicit backends with honest UI badges (`TinyASR • Local`, `System STT`, and `Simulated`): native `AsrEngine` when verified, Android `SpeechRecognizer` (`callbackFlow` on main looper) in Live mode without `.so` libs yet, and `SimulatedTinyAsrEngine` strictly gated to Demo Mode. |
+| **Reactive cross-app feature gates** | ✅ **Done** | `FeatureGateState.kt` (`FeatureGateCalculator.compute(...)`) drives Voice Hub mic gating, `RECORD_AUDIO` prompt CTA, `SYSTEM_ALERT_WINDOW` overlay gating, coming-soon language warnings (`om`/`ti`), Tier 2 SLM locking (`Local Intent Playground` badge + scroll-to-Gemma jump), TTS status, and fail-closed banking safety. `MainActivity` refreshes runtime permissions on `Lifecycle.Event.ON_RESUME`. |
+| **Ethiopian time disambiguation** | ✅ **Partial → Improved** | `EthiopianTimeConverter` and `DeterministicPlanner.extractAlarmTime()` now handle `am`/`pm`/`lt`, Ge'ez colon `፡`, and time-of-day cues (`ማታ`, `ምሽት`, `ከሰዓት`, `evening`, `night`). Ethiopic numerals (`፩`–`፺`) remain open (see §2). |
+| **Fail-closed safety expansion** | ✅ **Improved** | `SafetyPolicy` (`NegaritModels.kt`) now enforces `USSD_PATTERN` regex, secret keywords (`password`, `pin`, `otp`, `cvv`, `የይለፍ ቃል`, `ፒን`, `ኮድ`), expanded Ethiopian banking package blocklist (`Telebirr`, `CBE`, `CBE Birr`, `Amole/Dashen`, `Awash Birr`, `BOA`, `M-Pesa`, `com.android.phone`), and `canProceedWithManualLaunch(...)`. URI-level dialer sanitization remains open (see §3). |
+| **HTTPS check in downloader** | ✅ **Partial** | `ResumableModelDownloader.download()` rejects non-`https://` URLs at runtime (`line 331`). A manifest-level `network_security_config.xml` is still missing (see §3). |
+| **Near-zero unit test coverage** | ✅ **Improved** | `NegaritCoreUnitTest.kt` (379 lines, **12 real JVM tests**) covers bilingual Tier 1 intents, Ge'ez normalization, `SafetyPolicy`, `EthiopianTimeConverter`, `ModelManifestValidator` SHA-256 verification, `Retry-After` parsing, `PcmRingBuffer`, and all 6 `FeatureGateCalculator` gates. |
+| **16 KB alignment & SHA-256 CI steps** | ✅ **Done** | `.github/scripts/check_16kb_alignment.py` and `SHA256SUMS.txt` generation are wired into `ci-checks.yml` and `release.yml`, alongside `pr-checks.yml`. |
+
+---
+
+## 1. Remaining Bugs & Functional Gaps (Fix First)
 
 | Priority | Area | Current State (Observed) | Recommended Improvement |
 | --- | --- | --- | --- |
-| **P0** | **Onboarding start route** (`MainActivity.kt`) | `NavHost` hardcodes `startDestination = Route.ONBOARDING` even though `NegaritPreferencesRepository` already persists `onboardingComplete`. | Wait for initial DataStore emission (via a brief splash/loading gate) and route returning users directly to `Route.DASHBOARD`. |
-| **P0** | **Downloader disconnected from ViewModel** (`NegaritViewModel.kt`, `ResumableModelDownloader.kt`) | `ResumableModelDownloader` implements real OkHttp HTTP `Range` (`206`/`200`), SHA-256 verification, and atomic rename, but `NegaritViewModel.toggleSlmDownload()` runs a coroutine `delay(220)` simulation loop instead of calling `downloader.download(...)`. `NegaritModelCatalog` also contains placeholder `.local` URLs and empty-file SHA-256 (`e3b0c442...`). | Host real HTTPS model artifacts on a CDN, pin real SHA-256 digests (plus optional signature), wire `toggleSlmDownload()` directly to `ResumableModelDownloader.download(...)`, and remove `touchDemoPartFile()`. Move downloads to `WorkManager` so large 240 MB SLM packs survive app backgrounding and process death. |
-| **P1** | **Audio PCM not piped into ASR** (`NegaritViewModel.kt`, `AudioAndAsr.kt`) | `startVoiceCapture()` spawns `audioCaptureManager.capturePcmBurst()` in parallel while `SimulatedTinyAsrEngine.transcribeStream(pcmFlow = null, ...)` ignores real audio and ignores `preferences.vadSensitivityDb`. | Emit live `Flow<ShortArray>` frames from `AudioCaptureManager`, gate silence using the user's `vadSensitivityDb` threshold with real RMS metering, and display live dB meter feedback in the Voice Hub orb. |
-| **P1** | **Hardcoded device storage** (`ModelManagerScreen.kt`) | Storage card hardcodes `"14.2 GB Free"` and a static bar width (`0.18f` / `0.30f`) instead of querying the device. | Query `StatFs(context.filesDir.path).availableBytes` / `totalBytes` and `downloader.computeDirectoryFootprintBytes()`, and block downloads when free storage < `model.sizeBytes * 1.25`. |
-| **P1** | **Saved notes have no viewer UI** (`NegaritDatabase.kt`) | `LocalNoteEntity` and `LocalNoteDao` persist voice notes to Room, but there is no screen, tab, or bottom sheet to read, edit, share, or delete saved notes. | Add a "Notes" view (tab or modal sheet from Command History / Voice Hub) with full CRUD and search. |
-| **P1** | **Background & Overlay services not wired** (`NegaritServices.kt`) | `NegaritVoiceService` (`foregroundServiceType="microphone"`) and `NegaritOverlayService` exist, but neither is triggered from UI toggles, and `NegaritOverlayService` has no `WindowManager` `TYPE_APPLICATION_OVERLAY` bubble view yet. | Wire a toggle in Settings/Voice Hub to start/stop `NegaritVoiceService` (requesting `POST_NOTIFICATIONS` on Android 13+) and implement the draggable floating bubble with drag-to-dismiss kill zone and single-tap trigger. |
-| **P1** | **Hardcoded contacts map** (`DeterministicPlanner.kt`) | `knownContacts` contains only 4 static entries (`Abebe`, `Elsa`, `Dawit`, `Mom`). | Request optional `READ_CONTACTS` at runtime and perform fuzzy Amharic/English/phonetic lookup against `ContactsContract.CommonDataKinds.Phone`, falling back to a disambiguation card when multiple numbers match. |
-| **P2** | **Duplicate seed / callback edge case** (`NegaritDatabase.kt`) | On first launch, `NegaritDatabase` uses an `arrayOfNulls<NegaritDatabase>(1)` reference inside `onCreate` to launch an untracked `CoroutineScope(Dispatchers.IO)` seed job. | Guard seeding via a clean `RoomDatabase.Callback` with an injected application scope (or pre-packaged asset / explicit first-run initializer) so tests and cold starts behave deterministically. |
-| **P2** | **TTS lifecycle & locale fallback** (`ActionExecutor.kt`) | `TextToSpeech` is initialized unconditionally in `ActionExecutor.init`, even if the device lacks an `am-ET` offline voice pack, and `Application.onTerminate()` is never called on real Android devices. | Check `tts.setLanguage(Locale("am", "ET"))` return code (`LANG_MISSING_DATA` / `LANG_NOT_SUPPORTED`) and surface status in Settings diagnostics; manage TTS lifecycle via `DefaultLifecycleObserver` or lazy initialization. |
-| **P2** | **Template comment in XML** (`app/src/main/res/xml/data_extraction_rules.xml`) | Still contains the default Android Studio `<!-- TODO: Use <include> and <exclude>... -->` comment despite `android:allowBackup="false"`. | Explicitly configure empty/excluded `<cloud-backup>` and `<device-transfer>` rules so local voice history and notes are never extracted. |
+| **P0** | **Onboarding start route** (`MainActivity.kt`) | `NavHost` still hardcodes `startDestination = Route.ONBOARDING` (`line 156`) even though `NegaritPreferencesRepository` persists `onboardingComplete`. | Gate initial navigation behind the first DataStore emission (lightweight loading/splash state) and send returning users directly to `Route.DASHBOARD`. |
+| **P0** | **Placeholder CDN URLs & dummy hashes** (`ResumableModelDownloader.kt`) | `NegaritModelCatalog` still uses `https://models.negarit.local/...` (`hasLiveUrl = false`), empty-file SHA-256 (`e3b0c442...`) for Amharic, placeholder hash (`a7f1c3d9...`) for Gemma 3 270M, and empty hash for Gemma 3 1B-IT. | Host real HTTPS model artifacts on a CDN, pin real SHA-256 digests, flip `hasLiveUrl = true`, and add Ed25519 signature verification before production launch. |
+| **P1** | **PCM audio not piped into native ASR** (`AudioAndAsr.kt`, `AsrController.kt`) | `PcmAudioRecorder` captures 16 kHz mono PCM into a bounded 5 s `PcmRingBuffer` with live RMS dB metering, but `AsrController.transcribe()` passes `pcmFlow = null` (`line 71`) and `preferences.vadSensitivityDb` is not yet used to gate silence. | Emit live `Flow<ShortArray>` frames from `PcmAudioRecorder`, apply RMS/VAD gating using `preferences.vadSensitivityDb`, and bind the live dB meter directly to the Voice Hub orb rings. |
+| **P1** | **Background & Overlay services not active** (`NegaritServices.kt`) | `NegaritOverlayService` is still a shell with no `WindowManager` `TYPE_APPLICATION_OVERLAY` view (Voice Hub only shows an in-app draggable preview). `NegaritVoiceService` is referenced via `AppContainer`, and `ModelDownloadJobScheduler` exists in `ResumableModelDownloader.kt` (`line 262`), but neither is actually scheduled/started from UI flows. | Implement the system-wide floating overlay bubble with drag-to-dismiss kill zone, wire `NegaritVoiceService` start/stop (with `POST_NOTIFICATIONS` on Android 13+), and migrate 240–530 MB model downloads to **`WorkManager`** so they survive process death and app backgrounding. |
+| **P1** | **Hardcoded 4-contact map** (`DeterministicPlanner.kt`) | `knownContacts` (`lines 92–101`) still contains only 4 static entries (`Abebe`, `Elsa`, `Dawit`, `Mom`). | Request optional `READ_CONTACTS` at runtime and perform fuzzy Amharic/English/phonetic matching against `ContactsContract.CommonDataKinds.Phone`, showing a disambiguation sheet when multiple matches exist. |
+| **P2** | **Duplicate bottom-nav lambda** (`MainActivity.kt`) | `navigateToTab` is defined (`lines 97–107`), yet `NegaritBottomNavBar` (`lines 134–144`) repeats the identical `navController.navigate(...)` block inline. | Pass `onNavigate = navigateToTab` directly. |
+| **P2** | **Untracked Room seed scope** (`NegaritDatabase.kt`) | `buildDatabase()` (`lines 119–141`) still uses `arrayOfNulls<NegaritDatabase>(1)` inside `onCreate` and launches an untracked `CoroutineScope(Dispatchers.IO)` to seed history and notes. | Inject an application-scoped coroutine dispatcher/scope (or explicit first-run initializer) so cold starts and tests are deterministic. |
+| **P2** | **Template XML rules comment** (`app/src/main/res/xml/data_extraction_rules.xml`) | Still contains the default Android Studio `<!-- TODO: Use <include> and <exclude>... -->` comment despite `android:allowBackup="false"`. | Explicitly declare empty/excluded `<cloud-backup>` and `<device-transfer>` rules so local voice transcripts and notes are never extracted. |
+| **P2** | **TTS shutdown lifecycle** (`NegaritApplication.kt`) | `TtsFeedbackManager.shutdown()` is only called from `Application.onTerminate()`, which Android never invokes on production devices. | Retain safe `shutdown()` for tests and manage idle resource release via `ProcessLifecycleOwner` / `DefaultLifecycleObserver` (or lazy re-init on demand). |
 
 ---
 
 ## 2. Offline AI & Amharic / Ethiopian Language Improvements
 
-- **P0 — Real Native ASR Integration (`AsrEngine`):** Replace `SimulatedTinyAsrEngine` with a real on-device inference backend (e.g., Sherpa-ONNX / Zipformer INT8 or quantized TinyASR) packaged per-ABI (`arm64-v8a` primary, `x86_64` for emulator). Verify every bundled `.so` passes **16 KB page alignment** (`-Wl,-z,max-page-size=16384`) using `.github/scripts/check_16kb_alignment.py`.
-- **P0 — Real Tier 2 SLM Integration (`SlmPlanner`):** Bind `SlmPlanner` to **LiteRT-LM / MediaPipe LLM Inference** running the downloaded `Gemma 3 270M Compact` `.tflite`/`.task` file with grammar-constrained JSON output validated against `ActionPlan` schema before execution.
-- **P1 — Ge'ez Homophone & Variant Normalization (`DeterministicPlanner.kt`):** Amharic ASR outputs frequently interchange homophones. Add a pre-parse normalizer mapping:
+- **P0 — Real Native ASR Integration (`AsrEngine`):** Plug in an actual on-device inference runtime (e.g., **Sherpa-ONNX / Zipformer INT8** or quantized TinyASR) packaged per-ABI (`arm64-v8a` primary, `x86_64` for emulator). Right now only `SimulatedTinyAsrEngine` implements `AsrEngine`, while Live mode falls back to Android `SpeechRecognizer` (`System STT`). Verify every bundled `.so` passes **16 KB page alignment** via `.github/scripts/check_16kb_alignment.py`.
+- **P0 — Real Tier 2 SLM Integration (`LiteRtPlanner` / `SlmPlanner`):** Replace `LocalRuleSlmPlanner` with **LiteRT-LM / MediaPipe LLM Inference** executing downloaded `Gemma 3 270M Compact` or `Gemma 3 1B-IT` packs with grammar-constrained JSON validated strictly against the `ActionPlan` schema before execution.
+- **P1 — Ge'ez Homophone Normalization (`DeterministicPlanner.kt`):** `normalize()` currently strips `\u200B`, `።`, and `፣`, but does not fold interchangeable Ge'ez homophones common in Amharic ASR output. Add:
   - `ሐ` / `ኀ` / `ኃ` → `ሀ`, `ሠ` → `ሰ`, `ዐ` → `አ`, `ፀ` → `ጸ`
-  - Normalize Ge'ez punctuation (`፡`, `።`, `፣`) and strip trailing whitespace/filler words.
-- **P1 — Ethiopic Numerals & Time Disambiguation (`DeterministicPlanner.kt`):** Currently `extractAlarmTime()` only parses ASCII digits and assumes any hour with `ማንቂያ` is morning (`(rawHour + 6) % 24`). Add:
-  - Ethiopic numeral conversion (`፩`–`፺`, `፲`, `፳`, etc.).
-  - Explicit time-of-day cues: `ጠዋት` (morning), `ከሰዓት` (afternoon), `ማታ` / `ምሽት` (evening), `ሌሊት` (night).
-- **P1 — Multi-language Intent Grammars:** `SettingsScreen` offers **Afaan Oromo** and **Tigrigna**, but `DeterministicPlanner` only parses Amharic and English. Add dedicated rule tables (and corresponding test vectors) for `om` and `ti` alongside their Zipformer models.
-- **P2 — Model Integrity & License Registry:** Document and embed the exact upstream license, version, and attribution notices for every downloadable ASR/SLM pack inside the Model Manager details sheet. Add **Ed25519 signature verification** (in addition to SHA-256) so a compromised CDN cannot swap model binaries.
-- **P2 — Real Engine Diagnostics (`SettingsScreen.kt`):** Replace static labels (`"Active • INT4"`, `"~40 MB"`, `"16 KB Aligned • Pass"`) with live metrics (`Debug.MemoryInfo` / `Runtime`, loaded `asrEngine.isNativeLoaded`, real inference latency p50/p95, and `Build.SUPPORTED_ABIS`).
+- **P1 — Ethiopic Numerals (`DeterministicPlanner.kt`):** `extractAlarmTime()` now supports `am`/`pm`/`lt` and time-of-day cues, but still only parses ASCII digits (`\d{1,2}`). Add conversion for Ethiopic numerals (`፩`–`፺`, `፲`, `፳`, etc.).
+- **P1 — Multi-Language Intent Grammars (`om` & `ti`):** `SettingsScreen` and `FeatureGateCalculator` properly gate **Afaan Oromo** and **Tigrigna** when models are absent, but `DeterministicPlanner` still parses only Amharic and English. Add dedicated rule tables and test vectors for `om` and `ti` alongside their Zipformer models.
+- **P2 — Model Attribution & Signature Registry:** Expose full upstream license text, model version, and Ed25519 signature verification inside Model Manager detail sheets so a compromised mirror cannot swap binaries even with valid HTTPS.
+- **P2 — Deeper Native Engine Telemetry (`SettingsScreen.kt`):** Diagnostics now show live `Active STT Source`, `Tier 2 SLM Status`, `TTS Status`, and `Banking Safety Gate`. Once JNI runtimes are linked, add live RAM (`Debug.MemoryInfo`), `Build.SUPPORTED_ABIS`, real p50/p95 inference latency, and loaded model file path.
 
 ---
 
 ## 3. Security, Privacy & Play Policy Hardening
 
-- **P0 — Re-authenticate Before Disabling Banking Safety Gate (`SettingsScreen.kt`):** Currently a single tap flips `Block Banking Apps from Voice Control` off silently. Guard disabling it with an explicit warning dialog and optional `BiometricPrompt` / device credential check (`BIOMETRIC_STRONG | DEVICE_CREDENTIAL`).
-- **P0 — USSD & MMI Code Blocking (`ActionExecutor.kt`, `SafetyPolicy`):** `SafetyPolicy.BANKING_KEYWORDS` catches `*804#`, `*127#`, `*889#`, but `DialIntent` does not validate `phoneNumber`. Explicitly reject any `tel:` URI containing `*`, `#`, or URL-encoded `%23` / `%2A` before calling `ACTION_DIAL`.
-- **P1 — HTTPS-Only & Cleartext Prevention (`AndroidManifest.xml`, `ResumableModelDownloader.kt`):** Add a strict `res/xml/network_security_config.xml` setting `cleartextTrafficPermitted="false"` and reject non-`https://` URLs inside `ResumableModelDownloader`.
-- **P1 — Verify Release Signing Key & Fail Closed:** Once permanent keys are set up, remove the `ANDROID_KEY_ALIAS` / `ANDROID_KEYALIAS` dual fallback so there is a single canonical secret name across workflows and docs.
-- **P1 — Release Minification & R8 Rules (`app/build.gradle.kts`, `app/proguard-rules.pro`):** Currently `isMinifyEnabled = false` and `proguard-rules.pro` contains only commented template examples. Enable `isMinifyEnabled = true` and `isShrinkResources = true` for `release`, add targeted keep rules (Room, OkHttp, future LiteRT-LM/JNI entry points), and test release APKs in CI before publishing.
-- **P1 — Encrypted Local Storage Option:** Because command transcripts can include private contact names and SMS drafts, consider optional **SQLCipher** encryption (or Android Keystore-wrapped key) for `negarit_offline.db` and exclude the DB from device transfer backups.
-- **P2 — Play Store `AccessibilityService` Compliance Review:** Keep `Standard Intents (Safe)` as the default and verify that if `Advanced Screen Control` is later implemented, it includes the mandatory Play Store prominent disclosure dialog before launching system Accessibility settings.
+- **P0 — USSD / MMI URI Sanitization (`ActionExecutor.kt`):** `SafetyPolicy` catches USSD patterns in transcripts, but `executeDial()` (`lines 104–138`) does not validate `plan.phoneNumber` before calling `Uri.parse("tel:${plan.phoneNumber}")`. Explicitly reject `*`, `#`, `%23`, and `%2A` before firing `ACTION_DIAL` or `ACTION_CALL`.
+- **P0 — Re-authenticate Before Disabling Banking Safety Gate (`SettingsScreen.kt`):** Flipping `Block Banking Apps from Voice Control` OFF still happens in a single tap. Guard disabling with an explicit warning dialog and optional `BiometricPrompt` / device credential (`BIOMETRIC_STRONG | DEVICE_CREDENTIAL`).
+- **P1 — Manifest Network Security Config (`AndroidManifest.xml`):** Add `res/xml/network_security_config.xml` enforcing `cleartextTrafficPermitted="false"` to reinforce the runtime `https://` check already present in `ResumableModelDownloader.kt`.
+- **P1 — Release Minification & R8 Rules (`app/build.gradle.kts`, `app/proguard-rules.pro`):** `isMinifyEnabled = false` and `proguard-rules.pro` is still only template comments. Enable `isMinifyEnabled = true` and `isShrinkResources = true` for `release`, add keep rules for Room, OkHttp, and upcoming LiteRT-LM/JNI classes, and validate the shrunk APK in CI.
+- **P1 — Optional Encrypted Local Storage:** Consider **SQLCipher** (or Android Keystore-wrapped encryption) for `negarit_offline.db` so private transcripts, contacts, and notes are protected at rest, and confirm exclusion from backups and device transfers.
+- **P2 — Play Store `AccessibilityService` Disclosure:** Keep `Standard Intents (Safe)` as default. Before shipping any real `Advanced Screen Control` accessibility engine, add Google Play's mandatory prominent disclosure dialog and privacy rationale prior to opening system Accessibility settings.
 
 ---
 
 ## 4. Architecture, Code Quality & Maintainability
 
-- **P1 — Modularize Oversized Files (> 500 lines):**
-  - `VoiceHubScreen.kt` (795 lines) → split into `VoiceOrbSection.kt`, `ConfirmationCard.kt`, `QuickIntentGrid.kt`, and `FloatingOverlayPreview.kt`.
-  - `OnboardingScreen.kt` (534 lines) → extract `PermissionActionCard.kt` and `AccessibilityModeSelector.kt`.
-  - `NegaritViewModel.kt` (518 lines) → split into focused feature ViewModels (`VoiceHubViewModel`, `ModelManagerViewModel`, `HistoryViewModel`, `SettingsViewModel`) or dedicated state holders so recompositions and test setups stay tightly scoped.
-  - `ModelManagerScreen.kt` (499 lines) → extract `ModelPackCard.kt` and `IntentPlaygroundCard.kt`.
-- **P1 — Type-Safe Navigation Compose:** Migrate string constants in `Route` (`"onboarding"`, `"dashboard"`, etc.) to `@Serializable` route objects once `kotlin-serialization` is added to `libs.versions.toml`.
-- **P2 — Package & Namespace Refactor (Post-Export):** After moving permanently to Android Studio, refactor `namespace = "com.example"` and `package com.example.*` to match the real app domain (e.g. `et.negarit.ai` or `com.aistudio.negaritai.kxmpzq`).
-- **P2 — Extract Hardcoded UI Strings for Real Localization:** Currently most labels in Compose screens are inline literals rather than `stringResource(R.string.*)`. Move all user-facing copy into `values/strings.xml`, `values-am/strings.xml`, `values-om/strings.xml`, and `values-ti/strings.xml`, and wire `AppCompatDelegate.setApplicationLocales(...)` so the in-app language picker updates every label, TalkBack description, and notification dynamically.
-- **P2 — Remove Unused Dependencies & Commented Gradle Noise:** Clean up the commented-out Firebase/Retrofit/Moshi blocks in `app/build.gradle.kts` (and `libs.versions.toml` / `google-services` plugin if Firebase is not used) once permanently exported, cutting Gradle sync time and metadata bloat.
-- **P2 — Room Schema Export & Explicit Migrations:** Switch `exportSchema = true` in `NegaritDatabase`, commit generated JSON schemas under `app/schemas/`, and add migration tests before any future entity change.
-- **P2 — Replace `java.text.SimpleDateFormat` in `CommandHistoryScreen.kt`:** Use `java.time` (with core library desugaring for `minSdk = 24`) or `android.text.format.DateUtils.getRelativeTimeSpanString` for locale-aware timestamps.
-- **P2 — Static Analysis & Formatting:** Add **Spotless** (or `ktlint`) and **Detekt** to catch style drift, unused imports, and complexity issues automatically in Stage 1 CI.
+- **P1 — Modularize Oversized Files (Urgent — Growth Since Last Audit):** Several files crossed well past the 500-line guideline during feature expansion:
+  - `NegaritViewModel.kt` (**1,367 lines**, up from 518) → split into `VoiceHubViewModel`, `ModelManagerViewModel`, `HistoryViewModel`, and `SettingsViewModel` (or focused state holders/use-cases).
+  - `VoiceHubScreen.kt` (**1,275 lines**, up from 795) → extract `VoiceOrbSection.kt`, `VoiceGateBanner.kt`, `ConfirmationCard.kt`, `QuickIntentGrid.kt`, and `DraggableOverlayBubble.kt`.
+  - `ModelManagerScreen.kt` (**1,110 lines**, up from 499) → extract `ModelPackCard.kt`, `StorageOverviewCard.kt`, `IntentPlaygroundCard.kt`, and `CustomUrlDialog.kt`.
+  - `CommandHistoryScreen.kt` (**860 lines**) → split into `CommandHistoryList.kt` and `OfflineNotesSection.kt`.
+  - `ResumableModelDownloader.kt` (**684 lines**) → extract `NegaritModelCatalog.kt` and `ModelManifestValidator.kt`.
+  - `SettingsScreen.kt` (**641 lines**) → extract `TtsStatusCard.kt` and `EngineDiagnosticsCard.kt`.
+  - `OnboardingScreen.kt` (**539 lines**) → extract `PermissionActionCard.kt` and `AccessibilityModeSelector.kt`.
+- **P1 — Type-Safe Navigation Compose:** Replace string constants in `Route` with `@Serializable` route objects after adding `kotlinx-serialization`.
+- **P2 — Package & Namespace Refactor (Post-Export):** After permanently leaving the prototype workspace, refactor `namespace = "com.example"` and `package com.example.*` to match the final app domain.
+- **P2 — Extract Hardcoded UI Strings for Real Localization:** Replace inline bilingual literals with `stringResource(R.string.*)` backed by `values/strings.xml`, `values-am/`, `values-om/`, and `values-ti/`, and sync `AppCompatDelegate.setApplicationLocales(...)` with the in-app language picker.
+- **P2 — Clean Unused Dependencies & Template Gradle Blocks:** Remove commented-out Firebase/CameraX/Retrofit/Moshi blocks from `app/build.gradle.kts` (and `google-services` if unused) once exported permanently.
+- **P2 — Room Schema Export (`NegaritDatabase.kt`):** Change `exportSchema = false` (`line 95`) to `exportSchema = true`, commit schemas under `app/schemas/`, and write migration tests for future versions beyond `MIGRATION_1_2`.
+- **P2 — Locale-Aware Timestamps (`CommandHistoryScreen.kt`):** Replace `java.text.SimpleDateFormat` (`lines 78, 853, 857`) with `java.time` (core library desugaring) or `DateUtils.getRelativeTimeSpanString`.
+- **P2 — Static Analysis & Formatting:** Add **Spotless** (`ktlint`) and **Detekt** checks to `.github/workflows/pr-checks.yml`.
 
 ---
 
-## 5. Testing Strategy (Currently Near-Zero Coverage)
+## 5. Testing Strategy (Current Progress & Remaining Gaps)
 
-Current tests are still starter placeholders (`ExampleUnitTest.kt` checks `2 + 2 == 4`; `ExampleRobolectricTest.kt` checks `app_name` is non-blank).
+- **Already Covered (`NegaritCoreUnitTest.kt` — 12 JVM tests):** Bilingual Tier 1 intent parsing, Ge'ez normalization, `SafetyPolicy` banking/USSD/secret checks, `EthiopianTimeConverter`, `ModelManifestValidator` SHA-256 verification, `Retry-After` parsing, `PcmRingBuffer`, and all 6 `FeatureGateCalculator` gates.
+- **Still Starter Placeholders:** `ExampleUnitTest.kt` (`2 + 2 == 4`) and `ExampleRobolectricTest.kt` (`app_name` non-blank).
 
 | Priority | Test Suite | What to Cover |
 | --- | --- | --- |
-| **P0** | **`DeterministicPlannerTest` (JVM)** | 40+ Amharic, English, mixed-script, and Ge'ez homophone cases across all 6 `ActionPlan` variants, Ethiopian vs. 24 h alarm times, malformed colons, empty strings, and banking keyword fallback. |
-| **P0** | **`SafetyPolicyTest` (JVM)** | Fail-closed checks for every package in `BLOCKED_PACKAGES`, USSD patterns (`*804#`, `*127#`, `*889#`), `alwaysAskEnabled = false` still blocking banking launches, and `blockBankingAppsEnabled` hard-block behavior. |
-| **P1** | **`ResumableModelDownloaderTest` (MockWebServer)** | `206 Partial Content` resume offset verification, fallback to `200 OK` full restart, Wi-Fi-only rejection, corrupted SHA-256 deletion & failure state, cancellation preserving `.part`, and atomic `.part` → `.bin` rename. |
-| **P1** | **`NegaritDatabaseTest` (Robolectric)** | Insert/update/status transition/clearAll on `VoiceCommandDao`, `LocalNoteDao`, and search/filter flows. |
-| **P1** | **`NegaritViewModelTest` (Coroutines Test)** | Voice capture stream handling, 5-second confirmation countdown timeout auto-aborting, confirm executing vs. hard-blocking banking intents, and edit-and-rerun updating Room. |
-| **P2** | **Compose UI Tests (Robolectric)** | Onboarding mic gate unlocking `ጀምር / Get Started`, quick intent tile triggering confirmation card, Model Manager JSON playground output, History filter chips + inline edit, and Settings toggle persistence via `testTag`s. |
-| **P2** | **Visual / Screenshot Regression** | Add **Paparazzi** or **Roborazzi** snapshots on key screens (dark theme, large font scale `1.5f`, Ge'ez glyphs) to catch text clipping and touch-target regressions on PRs. |
+| **P1** | **`ResumableModelDownloaderTest` (MockWebServer)** | HTTP `206 Partial Content` resume offset, `200 OK` full restart, `Pause` preserving `.part`, `Cancel` aborting OkHttp call + deleting `.part` + returning `Idle`, Wi-Fi-only guard, HTTPS rejection, SHA-256 mismatch failure, and atomic `.part` → `.bin` rename. |
+| **P1** | **`NegaritDatabaseTest` (Robolectric)** | `MIGRATION_1_2`, `VoiceCommandDao` & `LocalNoteDao` full CRUD, search/filter flows, and `clearAll()`. |
+| **P1** | **`NegaritViewModelTest` (Coroutines Test)** | `FeatureGateState` transitions across permission changes, 5 s safety confirmation timeout auto-abort, `SYSTEM_STT` vs `SIMULATED` routing, Tier 2 SLM locked fallback, and `cancelModelDownload` state cleanup. |
+| **P1** | **`DeterministicPlannerTest` expansion** | Add 40+ edge cases covering Ge'ez homophones, Ethiopic numerals, mixed Amharic/English code-switching, `om`/`ti` grammars (when added), malformed colons, and empty/noisy transcripts. |
+| **P2** | **Compose UI Tests (Robolectric)** | Verify Voice Hub mic gate banners (`btn_gate_grant_mic`, `btn_gate_go_models`), `btn_grant_overlay`, Model Manager `Cancel`/`Pause`/`Resume`/`Test` buttons, `badge_tier2_slm_gate`, Settings `btn_open_tts_settings`, and History `Notes` CRUD via existing `testTag`s. |
+| **P2** | **Visual / Screenshot Regression** | Add **Paparazzi** or **Roborazzi** snapshots for dark theme, `fontScale = 1.5f`, and Ge'ez glyph metrics to prevent clipping. |
 
 ---
 
 ## 6. Accessibility, Motion & Responsive UI
 
-- **P1 — TalkBack Live Regions:** Mark the live transcript box and the 5-second confirmation countdown card with `Modifier.semantics { liveRegion = LiveRegionMode.Polite / Assertive }` so screen-reader users hear recognized commands and countdown warnings without manually refocusing.
-- **P1 — Font Scale (`1.3x`–`2.0x`) & Ge'ez Line Height Audit:** Noto Sans Ethiopic glyphs have taller vertical metrics than Latin caps. Test every pill, bottom nav label, and button at `fontScale = 1.5f` and ensure `maxLines` / `heightIn` never clip Ethiopic ascenders/descenders.
-- **P2 — Adaptive `WindowSizeClass` Layouts:** Currently all screens wrap content inside `widthIn(max = 520.dp)`. On `Medium`/`Expanded` screens (tablets/foldables), switch `NegaritBottomNavBar` to a `NavigationRail`, render `CommandHistoryScreen` as a List-Detail split, and show `VoiceHubScreen` with Quick Intents beside the Voice Orb.
-- **P2 — Haptic Feedback:** Trigger `HapticFeedbackType.LongPress` / `TextHandleMove` when the voice orb starts/stops listening, on confirmation arrival, and when a safety gate blocks an action.
-- **P2 — High-Contrast Sunlight Verification:** Verify WCAG `>= 4.5:1` contrast ratios on every `onSurfaceVariant` / `secondary` / `outline` text pairing on `#131313` and `#201F1F` surfaces, especially for outdoor Ethiopian daylight usage.
+- **P1 — TalkBack Live Regions:** Add `Modifier.semantics { liveRegion = LiveRegionMode.Polite / Assertive }` to the live transcript card, mic gate banner, and 5-second safety confirmation countdown card.
+- **P1 — Font Scale (`1.3x`–`2.0x`) & Ge'ez Line Height Audit:** Audit all `FlowRow` buttons, `StatusPill` badges, bottom nav labels, and `ModelPackCard` rows at `fontScale = 1.5f` so taller Ethiopic glyphs never clip.
+- **P2 — Adaptive `WindowSizeClass` Layouts:** Replace the fixed `widthIn(max = 520.dp)` portrait shell on `Medium`/`Expanded` devices (tablets/foldables) with a `NavigationRail`, List-Detail split on `CommandHistoryScreen`, and side-by-side Voice Orb + Quick Intents on `VoiceHubScreen`.
+- **P2 — Haptic Feedback:** Add tactile cues (`HapticFeedbackType.LongPress` / `TextHandleMove`) on orb start/stop, confirmation appearance, and banking safety blocks.
+- **P2 — High-Contrast Outdoor Legibility:** Verify WCAG `>= 4.5:1` contrast across `onSurfaceVariant`, `secondary`, and `tertiary` badge pairings for bright outdoor daylight readability.
 
 ---
 
 ## 7. CI/CD & Release Pipeline Polish
 
-- **P1 — Extract Composite Action (`.github/actions/setup-android-env/action.yml`):** The exact JDK 21 + preinstalled Android SDK + Gradle + ephemeral `debug.keystore` setup block is currently duplicated 4 times across `ci-checks.yml` and `release.yml`. Extract it once to eliminate drift.
-- **P1 — Upload R8 / ProGuard Mapping Files:** Once `isMinifyEnabled = true` is turned on, attach `app/build/outputs/mapping/release/mapping.txt` to every GitHub Release (or keep as a private CI artifact) for crash symbolication.
-- **P1 — Add Dependency & Action Pinning:** Pin GitHub Actions to commit SHAs (instead of mutable tags like `@v4`/`@v5`) and add `.github/dependabot.yml` covering both `github-actions` and `gradle` dependencies.
-- **P2 — Real Signing Verification Step in `release.yml`:** Run `apksigner verify --print-certs` on `negarit-ai-<version>-release.apk` and `jarsigner -verify` on the AAB before publishing, failing immediately if a release build is accidentally unsigned or mis-signed.
-- **P2 — Conventional Commits / Grouped Changelog:** Enhance the changelog generator in `release.yml` to group commits under **Features**, **Fixes**, **Security**, and **Maintenance**, and attach `native-16kb-audit-report.txt` to the release.
-- **P2 — Add `LICENSE` & `SECURITY.md`:** Add an explicit open-source or proprietary `LICENSE` file and a `SECURITY.md` explaining responsible disclosure for banking safety-gate bypasses or model-verification issues.
+- **P0/P1 — Align CI Workflow Secret Names (`ci-checks.yml`, `release.yml`):** A direct scan of the current workflow files shows `ANDROID_KEYSTORE_BASE64` and `ANDROID_KEYSTORE_PASSWORD` being validated and passed to Gradle, while **`ANDROID_KEY_ALIAS`** and **`ANDROID_KEY_PASSWORD`** are **not** referenced in `ci-checks.yml` or `release.yml` (causing `build.gradle.kts` to fall back to default alias `"upload"` and null key password unless aligned). Verify and explicitly validate/pass all 4 secrets end-to-end across both workflows.
+- **P1 — Real Signature Verification Before Publishing (`release.yml`):** Run `apksigner verify --print-certs` on the signed release APK and `jarsigner -verify` on the AAB before creating the GitHub Release, failing fast on unsigned or mis-signed outputs.
+- **P1 — Extract Composite Action (`.github/actions/setup-android-env/action.yml`):** Deduplicate the JDK 21 + preinstalled Android SDK + Gradle setup block currently repeated across workflows.
+- **P1 — Upload R8 Mapping Files:** Once `isMinifyEnabled = true` is enabled, attach `app/build/outputs/mapping/release/mapping.txt` to releases or CI artifacts.
+- **P1 — Pin Actions & Add Dependabot:** Pin GitHub Actions to commit SHAs (rather than `@v4`/`@v5`) and add `.github/dependabot.yml` for `github-actions` and `gradle`.
+- **P2 — Grouped Changelog & Repo Governance Files:** Group `release.yml` notes by Features/Fixes/Security/Maintenance, attach `16kb-audit-report.txt`, and add root `LICENSE` and `SECURITY.md` files (with responsible disclosure guidance for banking safety bypasses).
 
 ---
 
 ## Suggested Implementation Order
 
-1. **Wave 1 (Foundations & Tests):** Add unit/Robolectric tests for `DeterministicPlanner`, `SafetyPolicy`, `ResumableModelDownloader`, and `NegaritDatabase`; fix `startDestination` onboarding persistence; add USSD blocking and `network_security_config.xml`.
-2. **Wave 2 (Real Local Systems):** Wire `ResumableModelDownloader` to `NegaritViewModel` + `WorkManager`, replace hardcoded storage with `StatFs`, add Notes viewer UI, wire `ContactsContract` lookup, and extract `strings.xml` for real `am`/`en`/`om`/`ti` localization.
-3. **Wave 3 (Native AI & Release Hardening):** Plug in native TinyASR (`AsrEngine`) and LiteRT-LM (`SlmPlanner`), verify 16 KB `.so` alignment in CI, enable R8 minification, verify signatures with `apksigner`, and modularize oversized Compose screens.
-4. **Wave 4 (Scale & Polish):** Implement `WindowSizeClass` tablet/foldable layouts, live `NegaritOverlayService` bubble, biometric lock on banking toggle, and Paparazzi/Roborazzi screenshot tests.
+1. **Wave 1 (Quick Blockers & Hardening):** Fix `MainActivity.kt` returning-user `startDestination` and duplicate `navigateToTab` lambda; add `tel:` URI USSD/MMI sanitization in `ActionExecutor.kt`; add `res/xml/network_security_config.xml` and clean `data_extraction_rules.xml`; align all 4 signing secrets + add `apksigner`/`jarsigner` verification in CI workflows.
+2. **Wave 2 (Modularity & Test Depth):** Split `NegaritViewModel.kt`, `VoiceHubScreen.kt`, `ModelManagerScreen.kt`, `CommandHistoryScreen.kt`, `ResumableModelDownloader.kt`, and `SettingsScreen.kt` under ~500 lines each; add `MockWebServer` downloader tests, Room `MIGRATION_1_2` Robolectric tests, and `NegaritViewModelTest`.
+3. **Wave 3 (Real Models, Live Audio & Contacts):** Host real HTTPS model artifacts + pinned SHA-256/Ed25519 hashes; pipe live `PcmAudioRecorder` frames + `vadSensitivityDb` gating into native `AsrEngine` (Sherpa-ONNX / TinyASR); bind `LiteRtPlanner` (Gemma 3 270M / 1B-IT); add `READ_CONTACTS` fuzzy lookup, Ge'ez homophone folding, Ethiopic numerals, and `WorkManager` background downloads.
+4. **Wave 4 (Scale, Security Polish & Play Readiness):** Enable R8 minification + mapping upload, add biometric re-auth for disabling banking safety, build real `NegaritOverlayService` `WindowManager` bubble + `NegaritVoiceService` UI toggle, extract localized `strings.xml` (`am`/`en`/`om`/`ti`), add `WindowSizeClass` tablet layouts, TalkBack live regions, and screenshot regression tests.
