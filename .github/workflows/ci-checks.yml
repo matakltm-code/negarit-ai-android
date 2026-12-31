@@ -304,12 +304,20 @@ jobs:
           "${APKSIGNER}" verify --print-certs "${RELEASE_APK}"
 
           echo "Verifying AAB signature with jarsigner..."
-          JARSIGNER_OUT=$(jarsigner -verify -verbose -certs "${RELEASE_AAB}")
-          echo "${JARSIGNER_OUT}" | tail -n 20
-          if ! echo "${JARSIGNER_OUT}" | grep -q "jar verified."; then
-            echo "::error::jarsigner verification failed for ${RELEASE_AAB}"
+          JARSIGNER_LOG="${RUNNER_TEMP}/jarsigner-verify.log"
+          if ! jarsigner -verify -verbose -certs "${RELEASE_AAB}" > "${JARSIGNER_LOG}" 2>&1; then
+            tail -n 30 "${JARSIGNER_LOG}" || true
+            rm -f "${JARSIGNER_LOG}"
+            echo "::error::jarsigner returned a non-zero exit code for ${RELEASE_AAB}"
             exit 1
           fi
+          tail -n 20 "${JARSIGNER_LOG}"
+          if ! grep -Fq "jar verified." "${JARSIGNER_LOG}"; then
+            rm -f "${JARSIGNER_LOG}"
+            echo "::error::jarsigner verification failed (missing 'jar verified.') for ${RELEASE_AAB}"
+            exit 1
+          fi
+          rm -f "${JARSIGNER_LOG}"
           echo "PASS: Release APK and AAB signatures verified."
 
       - name: Audit built artifacts for 16 KB page alignment
