@@ -7,10 +7,16 @@
 # Kotlin Metadata & Coroutines
 -keepattributes RuntimeVisibleAnnotations,AnnotationDefault,Signature,InnerClasses,EnclosingMethod
 
-# Room Database Entities, DAOs, and Generated Implementations
--keep class * extends androidx.room.RoomDatabase
+# Room Database Entities, DAOs, Migrations, and Generated Implementations
+-keep class * extends androidx.room.RoomDatabase { *; }
+-keep class * extends androidx.room.migration.Migration { *; }
 -keep @androidx.room.Entity class *
 -keep class com.example.data.local.** { *; }
+
+# Jetpack Compose & ViewModels (augments Compose consumer rules)
+-keep class * extends androidx.lifecycle.ViewModel {
+    <init>(...);
+}
 
 # WorkManager CoroutineWorkers (instantiated reflectively by WorkerFactory)
 -keep class * extends androidx.work.ListenableWorker {
@@ -31,6 +37,7 @@
 -dontwarn org.conscrypt.**
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**
+-dontwarn kotlinx.serialization.**
 
 # Model registry & manifest data models
 -keep class com.example.model.** { *; }

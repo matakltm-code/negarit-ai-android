@@ -5,7 +5,6 @@ import java.security.KeyFactory
 import java.security.MessageDigest
 import java.security.Signature
 import java.security.spec.X509EncodedKeySpec
-import java.util.Base64
 
 sealed interface ManifestValidationResult {
     val isValid: Boolean
@@ -82,13 +81,11 @@ object ModelManifestValidator {
         if (!file.exists() || !file.isFile) {
             return SignatureCheckResult.Failed("Model file missing for signature check")
         }
-        val sigBytes = runCatching {
-            Base64.getDecoder().decode(signatureBase64.trim())
-        }.getOrNull() ?: return SignatureCheckResult.Failed("Malformed Base64 Ed25519 signature")
+        val sigBytes = decodeBase64Strict(signatureBase64)
+            ?: return SignatureCheckResult.Failed("Malformed Base64 Ed25519 signature")
 
-        val keyBytes = runCatching {
-            Base64.getDecoder().decode(publicKeyBase64.trim())
-        }.getOrNull() ?: return SignatureCheckResult.Failed("Malformed Base64 Ed25519 public key")
+        val keyBytes = decodeBase64Strict(publicKeyBase64)
+            ?: return SignatureCheckResult.Failed("Malformed Base64 Ed25519 public key")
 
         val verifier = try {
             val keyFactory = KeyFactory.getInstance("Ed25519")
@@ -176,6 +173,63 @@ object ModelManifestValidator {
         } else {
             ManifestValidationResult.UnpinnedValid(sha256Hex = actualHash, sizeBytes = actualSize)
         }
+    }
+
+    /**
+     * Pure-Kotlin RFC 4648 Base64 decoder safe on Android API 24+ and pure JVM unit tests
+     * without requiring `java.util.Base64` (API 26+) or core library desugaring.
+     * Ignores ASCII whitespace and fails closed (returns null) on invalid characters or length.
+     */
+    internal fun decodeBase64Strict(input: String): ByteArray? {
+        val cleaned = buildString(input.length) {
+            for (ch in input) {
+                if (ch != ' ' && ch != '\t' && ch != '\n' && ch != '\r') {
+                    append(ch)
+                }
+            }
+        }
+        if (cleaned.isEmpty() || cleaned.length % 4 != 0) return null
+
+        val padding = when {
+            cleaned.endsWith("==") -> 2
+            cleaned.endsWith("=") -> 1
+            else -> 0
+        }
+        val outputLen = (cleaned.length / 4) * 3 - padding
+        if (outputLen < 0) return null
+
+        val out = ByteArray(outputLen)
+        var outIdx = 0
+        var i = 0
+        while (i < cleaned.length) {
+            val c0 = base64Index(cleaned[i])
+            val c1 = base64Index(cleaned[i + 1])
+            val c2Char = cleaned[i + 2]
+            val c3Char = cleaned[i + 3]
+            if (c0 < 0 || c1 < 0) return null
+
+            val isLastBlock = i + 4 == cleaned.length
+            val c2 = if (c2Char == '=' && isLastBlock && padding == 2) 0 else base64Index(c2Char)
+            val c3 = if (c3Char == '=' && isLastBlock && padding >= 1) 0 else base64Index(c3Char)
+            if (c2 < 0 || c3 < 0) return null
+            if (c2Char == '=' && c3Char != '=') return null
+
+            val triple = (c0 shl 18) or (c1 shl 12) or (c2 shl 6) or c3
+            if (outIdx < outputLen) out[outIdx++] = ((triple shr 16) and 0xFF).toByte()
+            if (outIdx < outputLen) out[outIdx++] = ((triple shr 8) and 0xFF).toByte()
+            if (outIdx < outputLen) out[outIdx++] = (triple and 0xFF).toByte()
+            i += 4
+        }
+        return out
+    }
+
+    private fun base64Index(ch: Char): Int = when (ch) {
+        in 'A'..'Z' -> ch - 'A'
+        in 'a'..'z' -> ch - 'a' + 26
+        in '0'..'9' -> ch - '0' + 52
+        '+' -> 62
+        '/' -> 63
+        else -> -1
     }
 }
 

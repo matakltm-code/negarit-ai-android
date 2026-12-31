@@ -39,14 +39,17 @@ android {
     providers.gradleProperty("RELEASE_STORE_PASSWORD")
       .orElse(providers.environmentVariable("RELEASE_STORE_PASSWORD"))
       .orNull
+      ?.takeIf { it.isNotBlank() }
   val releaseKeyAlias =
     providers.gradleProperty("RELEASE_KEY_ALIAS")
       .orElse(providers.environmentVariable("RELEASE_KEY_ALIAS"))
       .orNull
+      ?.takeIf { it.isNotBlank() }
   val releaseKeyPassword =
     providers.gradleProperty("RELEASE_KEY_PASSWORD")
       .orElse(providers.environmentVariable("RELEASE_KEY_PASSWORD"))
       .orNull
+      ?.takeIf { it.isNotBlank() }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
   // and updating Android apps in AI Studio, and support CI release signing via RELEASE_STORE_* vars.

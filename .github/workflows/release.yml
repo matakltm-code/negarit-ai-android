@@ -358,18 +358,34 @@ jobs:
           set -euo pipefail
           mkdir -p release-assets
 
-          if [ "${IS_SIGNED}" = "true" ]; then
-            ./gradlew --build-cache --configuration-cache --stacktrace \
-              testDebugUnitTest lintDebug assembleDebug assembleRelease bundleRelease
+          if [ "${IS_SIGNED}" != "true" ]; then
+            unset RELEASE_STORE_FILE RELEASE_STORE_PASSWORD RELEASE_KEY_ALIAS RELEASE_KEY_PASSWORD
+          fi
 
+          set +e
+          ./gradlew --build-cache --configuration-cache --stacktrace --continue \
+            testDebugUnitTest lintDebug assembleDebug assembleRelease bundleRelease
+          GRADLE_EXIT=$?
+          set -e
+
+          if [ "${GRADLE_EXIT}" -ne 0 ]; then
+            echo "::error::Gradle release build failed with exit code ${GRADLE_EXIT}"
+            if [ -f app/build/reports/lint-results-debug.xml ]; then
+              echo "--- Lint Error Summary ---"
+              grep -E 'severity="Error"|message="' app/build/reports/lint-results-debug.xml | grep -B 0 -A 1 'severity="Error"' | head -n 40 || true
+            fi
+            if [ -d app/build/test-results/testDebugUnitTest ]; then
+              echo "--- Failed Unit Test Summary ---"
+              grep -rn 'failure message=' app/build/test-results/testDebugUnitTest/ | head -n 40 || true
+            fi
+            exit "${GRADLE_EXIT}"
+          fi
+
+          if [ "${IS_SIGNED}" = "true" ]; then
             cp app/build/outputs/apk/debug/app-debug.apk "release-assets/negarit-ai-${VERSION}-debug.apk"
             cp app/build/outputs/apk/release/app-release.apk "release-assets/negarit-ai-${VERSION}-release.apk"
             cp app/build/outputs/bundle/release/app-release.aab "release-assets/negarit-ai-${VERSION}-release.aab"
           else
-            unset RELEASE_STORE_FILE RELEASE_STORE_PASSWORD RELEASE_KEY_ALIAS RELEASE_KEY_PASSWORD
-            ./gradlew --build-cache --configuration-cache --stacktrace \
-              testDebugUnitTest lintDebug assembleDebug assembleRelease bundleRelease
-
             cp app/build/outputs/apk/debug/app-debug.apk "release-assets/negarit-ai-${VERSION}-debug.apk"
             UNSIGNED_APK=$(ls app/build/outputs/apk/release/*.apk | head -n 1)
             UNSIGNED_AAB=$(ls app/build/outputs/bundle/release/*.aab | head -n 1)
@@ -412,9 +428,10 @@ jobs:
         with:
           name: release-test-and-lint-reports
           path: |
+            app/build/reports/**
+            **/lint-results*.xml
             app/build/test-results/testDebugUnitTest/
-            app/build/reports/lint-results-debug.html
-            app/build/reports/lint-results-debug.xml
+            build/reports/problems/
             app/build/outputs/mapping/release/mapping.txt
           if-no-files-found: ignore
           retention-days: 14

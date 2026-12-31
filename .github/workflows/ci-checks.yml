@@ -261,8 +261,24 @@ jobs:
           set -euo pipefail
           mkdir -p dist
 
-          ./gradlew --build-cache --configuration-cache --stacktrace \
+          set +e
+          ./gradlew --build-cache --configuration-cache --stacktrace --continue \
             testDebugUnitTest lintDebug assembleDebug assembleRelease bundleRelease
+          GRADLE_EXIT=$?
+          set -e
+
+          if [ "${GRADLE_EXIT}" -ne 0 ]; then
+            echo "::error::Gradle build failed with exit code ${GRADLE_EXIT}"
+            if [ -f app/build/reports/lint-results-debug.xml ]; then
+              echo "--- Lint Error Summary ---"
+              grep -E 'severity="Error"|message="' app/build/reports/lint-results-debug.xml | grep -B 0 -A 1 'severity="Error"' | head -n 40 || true
+            fi
+            if [ -d app/build/test-results/testDebugUnitTest ]; then
+              echo "--- Failed Unit Test Summary ---"
+              grep -rn 'failure message=' app/build/test-results/testDebugUnitTest/ | head -n 40 || true
+            fi
+            exit "${GRADLE_EXIT}"
+          fi
 
           cp app/build/outputs/apk/debug/app-debug.apk "dist/${ARTIFACT_PREFIX}-debug.apk"
           cp app/build/outputs/apk/release/app-release.apk "dist/${ARTIFACT_PREFIX}-release.apk"
@@ -323,9 +339,10 @@ jobs:
         with:
           name: ci-reports
           path: |
+            app/build/reports/**
+            **/lint-results*.xml
             app/build/test-results/testDebugUnitTest/
-            app/build/reports/lint-results-debug.html
-            app/build/reports/lint-results-debug.xml
+            build/reports/problems/
             app/build/outputs/mapping/release/mapping.txt
             16kb-audit-report.txt
           if-no-files-found: ignore
