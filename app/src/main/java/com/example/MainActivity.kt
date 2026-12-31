@@ -19,10 +19,14 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -67,14 +71,38 @@ fun NegaritApp(viewModel: NegaritViewModel) {
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
     val voiceState by viewModel.voiceState.collectAsStateWithLifecycle()
     val modelState by viewModel.modelState.collectAsStateWithLifecycle()
+    val featureGates by viewModel.featureGates.collectAsStateWithLifecycle()
     val historyRecords by viewModel.commandHistory.collectAsStateWithLifecycle()
     val offlineNotes by viewModel.offlineNotes.collectAsStateWithLifecycle()
     val isVoiceServiceRunning by viewModel.isVoiceServiceRunning.collectAsStateWithLifecycle()
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, viewModel) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.refreshRuntimePermissions()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(viewModel) {
         viewModel.snackbarEvents.collect { message ->
             snackbarHostState.showSnackbar(message)
+        }
+    }
+
+    val navigateToTab: (String) -> Unit = { targetRoute ->
+        if (targetRoute != currentRoute) {
+            navController.navigate(targetRoute) {
+                popUpTo(navController.graph.findStartDestination().id) {
+                    saveState = true
+                }
+                launchSingleTop = true
+                restoreState = true
+            }
         }
     }
 
@@ -147,6 +175,7 @@ fun NegaritApp(viewModel: NegaritViewModel) {
                     VoiceHubScreen(
                         uiState = voiceState,
                         preferences = preferences,
+                        featureGates = featureGates,
                         isVoiceServiceRunning = isVoiceServiceRunning,
                         onMicOrbClick = viewModel::startVoiceCapture,
                         onKillPipeline = viewModel::killVoicePipeline,
@@ -156,18 +185,23 @@ fun NegaritApp(viewModel: NegaritViewModel) {
                         onCancelAction = viewModel::cancelPendingAction,
                         onDismissBanner = viewModel::dismissExecutionBanner,
                         onToggleOverlayPreview = viewModel::toggleFloatingOverlayPreview,
-                        onHideOverlayPreview = viewModel::hideFloatingOverlayPreview
+                        onHideOverlayPreview = viewModel::hideFloatingOverlayPreview,
+                        onNavigateToModels = { navigateToTab(Route.MODEL_MANAGER) },
+                        onPermissionsChanged = viewModel::refreshRuntimePermissions
                     )
                 }
 
                 composable(Route.MODEL_MANAGER) {
                     ModelManagerScreen(
                         uiState = modelState,
+                        featureGates = featureGates,
                         wifiOnly = preferences.wifiOnlyDownload,
                         onToggleWifiOnly = viewModel::setWifiOnlyDownload,
                         onToggleSimulatedDemo = viewModel::setSimulatedDemoMode,
                         onRunAsrTest = viewModel::runAsrSelfTest,
+                        onTestSlm = viewModel::testSlmModel,
                         onToggleModelDownload = viewModel::toggleModelDownload,
+                        onCancelModelDownload = viewModel::cancelModelDownload,
                         onDeleteModel = viewModel::deleteModel,
                         onReverifyModel = viewModel::reverifyModel,
                         onSaveCustomUrl = viewModel::updateCustomModelUrl,
@@ -195,6 +229,7 @@ fun NegaritApp(viewModel: NegaritViewModel) {
                 composable(Route.SETTINGS) {
                     SettingsScreen(
                         preferences = preferences,
+                        featureGates = featureGates,
                         onSelectLanguage = viewModel::setLanguage,
                         onSelectAccessibilityMode = viewModel::setAccessibilityMode,
                         onVadChanged = viewModel::setVadSensitivityDb,

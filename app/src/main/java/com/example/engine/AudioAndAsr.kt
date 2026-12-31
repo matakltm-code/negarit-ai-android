@@ -27,7 +27,9 @@ data class AsrPartialResult(
     val isFinal: Boolean,
     val confidence: Float,
     val latencyMs: Int,
-    val isSimulated: Boolean = true
+    val isSimulated: Boolean = true,
+    val source: SttSource = if (isSimulated) SttSource.SIMULATED else SttSource.NATIVE_TINY_ASR,
+    val errorMessage: String? = null
 )
 
 /**

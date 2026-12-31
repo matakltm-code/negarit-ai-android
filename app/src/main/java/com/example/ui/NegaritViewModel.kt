@@ -9,12 +9,15 @@ import com.example.engine.DeterministicPlanner
 import com.example.engine.ManifestValidationResult
 import com.example.engine.ModelManifestValidator
 import com.example.engine.NegaritModelCatalog
+import com.example.engine.SttSource
 import com.example.model.AccessibilityMode
 import com.example.model.ActionPlan
 import com.example.model.AppLanguage
 import com.example.model.AudioCaptureMode
 import com.example.model.CommandStatus
 import com.example.model.DownloadState
+import com.example.model.FeatureGateCalculator
+import com.example.model.FeatureGateState
 import com.example.model.ModelCatalogEntry
 import com.example.model.OfflineNoteRecord
 import com.example.model.SafetyPolicy
@@ -30,9 +33,11 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import okhttp3.Call
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -48,6 +53,7 @@ data class VoiceHubUiState(
     val isListening: Boolean = false,
     val pipelineState: VoicePipelineState = VoicePipelineState.Idle,
     val captureMode: AudioCaptureMode = AudioCaptureMode.SIMULATED,
+    val sttSource: SttSource = SttSource.SIMULATED,
     val transcriptText: String = "ለመናገር ይጫኑ — Tap the mic or pick a Quick Intent",
     val extractedIntentText: String = "ዝግጁ | Ready for offline voice command",
     val tierLatencyTag: String = "Tier 1 • Ready",
@@ -98,11 +104,41 @@ class NegaritViewModel(
     val audioDb: StateFlow<Float> = container.audioCaptureManager.currentDb
     val isVoiceServiceRunning: StateFlow<Boolean> = container.isVoiceServiceRunning
 
+    private val _hasMicPermission = MutableStateFlow(container.audioCaptureManager.hasMicPermission())
+    private val _hasOverlayPermission = MutableStateFlow(container.canDrawOverlays())
+
     private val _voiceState = MutableStateFlow(VoiceHubUiState())
     val voiceState: StateFlow<VoiceHubUiState> = _voiceState.asStateFlow()
 
     private val _modelState = MutableStateFlow(ModelManagerUiState())
     val modelState: StateFlow<ModelManagerUiState> = _modelState.asStateFlow()
+
+    val featureGates: StateFlow<FeatureGateState> = combine(
+        preferences,
+        _modelState,
+        _hasMicPermission,
+        _hasOverlayPermission,
+        container.ttsManager.status,
+        container.ttsManager.statusDetail
+    ) { values ->
+        val prefs = values[0] as UserPreferences
+        val mState = values[1] as ModelManagerUiState
+        val hasMic = values[2] as Boolean
+        val hasOverlay = values[3] as Boolean
+        val ttsStatus = values[4] as com.example.engine.TtsAvailabilityStatus
+        val ttsDetail = values[5] as String
+        FeatureGateCalculator.compute(
+            preferences = prefs,
+            modelStates = mState.states,
+            hasMicPermission = hasMic,
+            hasOverlayPermission = hasOverlay,
+            simulatedDemoMode = mState.simulatedDemoMode,
+            isNativeAsrLoaded = container.asrEngine.isNativeLoaded,
+            isSystemSttAvailable = container.asrController.isSystemSttAvailable(),
+            ttsStatus = ttsStatus,
+            ttsStatusDetail = ttsDetail
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), FeatureGateState())
 
     private val _snackbarEvents = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val snackbarEvents: SharedFlow<String> = _snackbarEvents.asSharedFlow()
@@ -110,18 +146,26 @@ class NegaritViewModel(
     private var countdownJob: Job? = null
     private var listenJob: Job? = null
     private val downloadJobs = mutableMapOf<String, Job>()
+    private val activeCalls = mutableMapOf<String, Call>()
+    private val pauseFlags = mutableMapOf<String, AtomicBoolean>()
     private val cancelFlags = mutableMapOf<String, AtomicBoolean>()
 
     init {
+        refreshRuntimePermissions()
         viewModelScope.launch {
             hydrateModelState()
         }
         viewModelScope.launch {
+            preferences.collect { prefs ->
+                container.ttsManager.refreshState(prefs.selectedLanguage, prefs.voiceConfirmationEnabled)
+            }
+        }
+        viewModelScope.launch {
             container.audioCaptureManager.isLiveAudio.collect { live ->
                 _voiceState.update { state ->
-                    if (state.isListening) {
+                    if (state.isListening && state.sttSource != SttSource.SIMULATED) {
                         state.copy(
-                            captureMode = if (live) AudioCaptureMode.LIVE_AUDIO else AudioCaptureMode.SIMULATED
+                            captureMode = if (live) AudioCaptureMode.LIVE_AUDIO else state.captureMode
                         )
                     } else {
                         state
@@ -129,6 +173,18 @@ class NegaritViewModel(
                 }
             }
         }
+    }
+
+    fun refreshRuntimePermissions() {
+        val mic = container.audioCaptureManager.hasMicPermission()
+        val overlay = container.canDrawOverlays()
+        _hasMicPermission.value = mic
+        _hasOverlayPermission.value = overlay
+        if (!overlay && _voiceState.value.showFloatingOverlayPreview) {
+            _voiceState.update { it.copy(showFloatingOverlayPreview = false) }
+        }
+        val prefs = preferences.value
+        container.ttsManager.refreshState(prefs.selectedLanguage, prefs.voiceConfirmationEnabled)
     }
 
     private suspend fun hydrateModelState() {
@@ -229,6 +285,15 @@ class NegaritViewModel(
     fun setLanguage(language: AppLanguage) {
         viewModelScope.launch {
             container.preferencesRepository.setLanguage(language)
+            container.ttsManager.refreshState(language, preferences.value.voiceConfirmationEnabled)
+            if (language == AppLanguage.AFAAN_OROMO || language == AppLanguage.TIGRIGNA) {
+                val modelId = if (language == AppLanguage.AFAAN_OROMO) "oromo_zipformer" else "tigrigna_zipformer"
+                val ready = _modelState.value.states[modelId] is DownloadState.Ready
+                if (!ready) {
+                    val name = if (language == AppLanguage.AFAAN_OROMO) "Afaan Oromo" else "Tigrigna"
+                    emitSnackbar("$name speech model not downloaded yet (Coming Soon) — live STT gated.")
+                }
+            }
         }
     }
 
@@ -241,6 +306,7 @@ class NegaritViewModel(
     fun setVoiceConfirmationEnabled(enabled: Boolean) {
         viewModelScope.launch {
             container.preferencesRepository.setVoiceConfirmationEnabled(enabled)
+            container.ttsManager.refreshState(preferences.value.selectedLanguage, enabled)
         }
     }
 
@@ -278,6 +344,12 @@ class NegaritViewModel(
     // ---- Voice Hub ----
 
     fun toggleFloatingOverlayPreview() {
+        refreshRuntimePermissions()
+        val gates = featureGates.value
+        if (!gates.canStartOverlay && !_voiceState.value.showFloatingOverlayPreview) {
+            emitSnackbar(gates.overlayGateReason ?: "Grant Draw Over Other Apps permission first.")
+            return
+        }
         _voiceState.update { it.copy(showFloatingOverlayPreview = !it.showFloatingOverlayPreview) }
     }
 
@@ -294,10 +366,31 @@ class NegaritViewModel(
             stopVoiceCapture()
             return
         }
+        refreshRuntimePermissions()
+        val gates = featureGates.value
+        if (!gates.isMicEnabled) {
+            val reason = gates.micGateReason ?: "Voice recognition is currently unavailable."
+            _voiceState.update {
+                it.copy(
+                    pipelineState = VoicePipelineState.Error(reason),
+                    executionBanner = reason,
+                    executionBannerIsWarning = true,
+                    executionBannerIsError = false
+                )
+            }
+            emitSnackbar(reason)
+            return
+        }
+
         countdownJob?.cancel()
+        container.ttsManager.stop()
+
         val currentIdx = _voiceState.value.activeSampleIndex
-        val hasMic = container.audioCaptureManager.hasMicPermission()
-        if (hasMic) {
+        val activeSource = gates.activeSttSource
+        val prefs = preferences.value
+        val useLiveMode = activeSource != SttSource.SIMULATED
+
+        if (activeSource == SttSource.NATIVE_TINY_ASR && container.audioCaptureManager.hasMicPermission()) {
             container.startVoiceService()
         }
 
@@ -305,14 +398,11 @@ class NegaritViewModel(
             it.copy(
                 isListening = true,
                 pipelineState = VoicePipelineState.Recording,
-                captureMode = if (hasMic && container.audioCaptureManager.isLiveAudio.value) {
-                    AudioCaptureMode.LIVE_AUDIO
-                } else {
-                    AudioCaptureMode.SIMULATED
-                },
-                transcriptText = "እያዳመጠ ነው... / Listening...",
+                captureMode = if (useLiveMode) AudioCaptureMode.LIVE_AUDIO else AudioCaptureMode.SIMULATED,
+                sttSource = activeSource,
+                transcriptText = "እያዳመጠ ነው... / Listening (${activeSource.badgeLabel})...",
                 extractedIntentText = "እየተነተነ ነው... | Analyzing speech...",
-                tierLatencyTag = if (container.asrEngine.isNativeLoaded) "TinyASR • Live" else "TinyASR • Sim",
+                tierLatencyTag = activeSource.badgeLabel,
                 confirmation = null,
                 executionBanner = null,
                 executionBannerIsWarning = false,
@@ -323,60 +413,88 @@ class NegaritViewModel(
 
         listenJob?.cancel()
         listenJob = viewModelScope.launch {
-            val pcmJob = launch {
-                container.audioCaptureManager.capturePcmBurst(durationMs = 1_300L)
+            // Only capture raw PCM directly for native TinyASR; Android SpeechRecognizer owns the mic in SYSTEM_STT mode.
+            val pcmJob = if (activeSource == SttSource.NATIVE_TINY_ASR) {
+                launch { container.audioCaptureManager.capturePcmBurst(durationMs = 4_000L) }
+            } else {
+                null
             }
 
-            container.asrEngine.transcribeStream(pcmFlow = null, sampleIndex = currentIdx)
-                .collect { partial ->
-                    val partialPlan = DeterministicPlanner.parseOrNull(partial.text)
+            container.asrController.transcribe(
+                source = activeSource,
+                language = prefs.selectedLanguage,
+                sampleIndex = currentIdx
+            ).collect { partial ->
+                if (!partial.errorMessage.isNullOrBlank()) {
+                    pcmJob?.cancel()
+                    container.audioCaptureManager.stop()
+                    container.stopVoiceService()
                     _voiceState.update {
                         it.copy(
-                            pipelineState = if (partial.isFinal) {
-                                VoicePipelineState.Planning
-                            } else {
-                                VoicePipelineState.Transcribing
-                            },
-                            captureMode = if (!partial.isSimulated || container.audioCaptureManager.isLiveAudio.value) {
-                                AudioCaptureMode.LIVE_AUDIO
-                            } else {
-                                AudioCaptureMode.SIMULATED
-                            },
-                            transcriptText = "\"${partial.text}\"",
-                            extractedIntentText = if (partialPlan != null) {
-                                "${partialPlan.amharicSummary} | ${partialPlan.englishSummary}"
-                            } else {
-                                "እየተነተነ ነው... | Matching offline intent..."
-                            },
-                            tierLatencyTag = if (partialPlan != null) {
-                                "Tier ${partialPlan.tier} • ${partial.latencyMs}ms"
-                            } else {
-                                "TinyASR • ${partial.latencyMs}ms"
-                            }
+                            isListening = false,
+                            pipelineState = VoicePipelineState.Error(partial.errorMessage),
+                            sttSource = partial.source,
+                            executionBanner = partial.errorMessage,
+                            executionBannerIsWarning = true,
+                            executionBannerIsError = true,
+                            tierLatencyTag = partial.source.badgeLabel
                         )
                     }
-                    if (partial.isFinal) {
-                        pcmJob.cancel()
-                        container.audioCaptureManager.stop()
-                        container.stopVoiceService()
-                        _voiceState.update { it.copy(isListening = false) }
-                        handleTranscript(partial.text, auditSource = "VOICE_HUB")
+                    container.actionExecutor.speakConfirmation(
+                        text = partial.errorMessage,
+                        enabled = prefs.voiceConfirmationEnabled,
+                        language = AppLanguage.ENGLISH,
+                        englishFallback = partial.errorMessage
+                    )
+                    return@collect
+                }
+
+                val partialPlan = DeterministicPlanner.parseOrNull(partial.text)
+                _voiceState.update {
+                    it.copy(
+                        pipelineState = if (partial.isFinal) {
+                            VoicePipelineState.Planning
+                        } else {
+                            VoicePipelineState.Transcribing
+                        },
+                        captureMode = if (!partial.isSimulated) AudioCaptureMode.LIVE_AUDIO else AudioCaptureMode.SIMULATED,
+                        sttSource = partial.source,
+                        transcriptText = if (partial.text.isNotBlank()) "\"${partial.text}\"" else it.transcriptText,
+                        extractedIntentText = if (partialPlan != null) {
+                            "${partialPlan.amharicSummary} | ${partialPlan.englishSummary}"
+                        } else {
+                            "እየተነተነ ነው... | Matching offline intent..."
+                        },
+                        tierLatencyTag = if (partialPlan != null) {
+                            "Tier ${partialPlan.tier} • ${partial.latencyMs}ms"
+                        } else {
+                            "${partial.source.badgeLabel} • ${partial.latencyMs}ms"
+                        }
+                    )
+                }
+                if (partial.isFinal) {
+                    pcmJob?.cancel()
+                    container.audioCaptureManager.stop()
+                    container.stopVoiceService()
+                    _voiceState.update { it.copy(isListening = false) }
+                    if (partial.text.isNotBlank()) {
+                        handleTranscript(partial.text, auditSource = if (partial.source == SttSource.SYSTEM_STT) "SYSTEM_STT" else "VOICE_HUB")
                     }
                 }
+            }
         }
     }
 
     fun stopVoiceCapture() {
         val wasListening = _voiceState.value.isListening
         listenJob?.cancel()
-        container.audioCaptureManager.stop()
+        container.asrController.stop()
         container.stopVoiceService()
         _voiceState.update { state ->
             if (wasListening && state.extractedIntentText.startsWith("እየተነተነ")) {
                 state.copy(
                     isListening = false,
                     pipelineState = VoicePipelineState.Idle,
-                    captureMode = AudioCaptureMode.SIMULATED,
                     extractedIntentText = "ቆሟል | Capture paused — tap mic to retry",
                     tierLatencyTag = "Tier 1 • Idle"
                 )
@@ -387,25 +505,24 @@ class NegaritViewModel(
                         VoicePipelineState.AwaitingConfirm
                     } else {
                         VoicePipelineState.Idle
-                    },
-                    captureMode = AudioCaptureMode.SIMULATED
+                    }
                 )
             }
         }
     }
 
-    /** Global one-tap kill-switch: immediately aborts mic capture, foreground service, and pending confirmation. */
+    /** Global one-tap kill-switch: immediately aborts mic capture, TTS, foreground service, and pending confirmation. */
     fun killVoicePipeline() {
         val hadPending = _voiceState.value.confirmation
         listenJob?.cancel()
         countdownJob?.cancel()
-        container.audioCaptureManager.stop()
+        container.asrController.cancel()
+        container.ttsManager.stop()
         container.stopVoiceService()
         _voiceState.update {
             it.copy(
                 isListening = false,
                 pipelineState = VoicePipelineState.Idle,
-                captureMode = AudioCaptureMode.SIMULATED,
                 confirmation = null,
                 executionBanner = "ቆሟል / Voice pipeline stopped",
                 executionBannerIsWarning = true,
@@ -440,9 +557,52 @@ class NegaritViewModel(
 
     private fun handleTranscript(transcript: String, auditSource: String) {
         viewModelScope.launch {
-            val plan = DeterministicPlanner.parseOrNull(transcript)
-                ?: container.slmPlanner.plan(transcript)
             val prefs = preferences.value
+            val gates = featureGates.value
+            val tier1Plan = DeterministicPlanner.parseOrNull(transcript)
+            val plan: ActionPlan
+            val tierBadge: String
+
+            if (tier1Plan != null) {
+                plan = tier1Plan
+                tierBadge = "Tier 1 • ${tier1Plan.latencyMs}ms"
+            } else if (gates.isSlmReady) {
+                plan = container.slmPlanner.plan(transcript)
+                tierBadge = "Tier 2 (${gates.activeSlmName ?: "Gemma"}) • ${plan.latencyMs}ms"
+            } else if (SafetyPolicy.isSensitiveTranscript(transcript)) {
+                // Fail-closed even when Tier 2 SLM is locked.
+                plan = ActionPlan.LaunchAppIntent(
+                    transcript = transcript,
+                    appName = "Protected Financial Action",
+                    packageName = "com.android.phone",
+                    safetyGateTriggered = true,
+                    tier = 1,
+                    latencyMs = 10
+                )
+                tierBadge = "Safety Gate • Blocked"
+            } else {
+                val msg = "Tier 2 SLM Locked — Download Gemma in Models for open-ended commands."
+                _voiceState.update {
+                    it.copy(
+                        transcriptText = "\"$transcript\"",
+                        extractedIntentText = "የGemma ሞዴል አልተጫነም | Download Gemma for Tier 2 fallback",
+                        tierLatencyTag = "Tier 2 • Locked",
+                        pipelineState = VoicePipelineState.Idle,
+                        executionBanner = msg,
+                        executionBannerIsWarning = true,
+                        executionBannerIsError = false
+                    )
+                }
+                container.actionExecutor.speakConfirmation(
+                    text = msg,
+                    enabled = prefs.voiceConfirmationEnabled,
+                    language = AppLanguage.ENGLISH,
+                    englishFallback = msg
+                )
+                emitSnackbar(msg)
+                return@launch
+            }
+
             val needsConfirm = SafetyPolicy.requiresPhysicalConfirmation(plan, prefs)
             val hardBlocked = SafetyPolicy.isHardBlocked(plan, prefs)
 
@@ -450,7 +610,7 @@ class NegaritViewModel(
                 it.copy(
                     transcriptText = "\"$transcript\"",
                     extractedIntentText = "${plan.amharicSummary} | ${plan.englishSummary}",
-                    tierLatencyTag = "Tier ${plan.tier} • ${plan.latencyMs}ms",
+                    tierLatencyTag = tierBadge,
                     executionBanner = null,
                     executionBannerIsWarning = false,
                     executionBannerIsError = false
@@ -460,7 +620,9 @@ class NegaritViewModel(
             if (needsConfirm) {
                 container.actionExecutor.speakConfirmation(
                     text = plan.amharicSummary,
-                    enabled = prefs.voiceConfirmationEnabled
+                    enabled = prefs.voiceConfirmationEnabled,
+                    language = prefs.selectedLanguage,
+                    englishFallback = plan.englishSummary
                 )
                 startConfirmationCountdown(plan, hardBlocked, auditSource)
             } else {
@@ -533,6 +695,7 @@ class NegaritViewModel(
             preferences = preferences.value,
             userApprovedManualLaunch = allowManualLaunch
         )
+        val prefs = preferences.value
         if (!allowed) {
             val msg = "በደህንነት ተከልክሏል / Blocked by Safety Gate — ${pending.plan.englishSummary}"
             _voiceState.update {
@@ -543,6 +706,12 @@ class NegaritViewModel(
                     executionBannerIsError = true
                 )
             }
+            container.actionExecutor.speakConfirmation(
+                text = "በደህንነት ፖሊሲ ተከልክሏል",
+                enabled = prefs.voiceConfirmationEnabled,
+                language = prefs.selectedLanguage,
+                englishFallback = "Blocked by Safety Gate"
+            )
             emitSnackbar(msg)
             viewModelScope.launch {
                 logCommand(pending.plan, CommandStatus.BLOCKED, auditSource = "SAFETY_GATE")
@@ -585,11 +754,12 @@ class NegaritViewModel(
     }
 
     private suspend fun executeAndLog(plan: ActionPlan, auditSource: String) {
+        val prefs = preferences.value
         _voiceState.update { it.copy(pipelineState = VoicePipelineState.Executing) }
         if (plan is ActionPlan.SaveNote) {
             container.historyRepository.saveOfflineNote(plan.noteText)
         }
-        val outcome = container.actionExecutor.execute(plan, preferences.value)
+        val outcome = container.actionExecutor.execute(plan, prefs)
         _voiceState.update {
             it.copy(
                 pipelineState = if (outcome.isError) {
@@ -602,6 +772,12 @@ class NegaritViewModel(
                 executionBannerIsError = outcome.isError
             )
         }
+        container.actionExecutor.speakConfirmation(
+            text = outcome.message.substringBefore(" / ").ifBlank { plan.amharicSummary },
+            enabled = prefs.voiceConfirmationEnabled,
+            language = prefs.selectedLanguage,
+            englishFallback = outcome.message.substringAfter(" / ", missingDelimiterValue = outcome.message)
+        )
         if (outcome.isError || outcome.usedFallbackBanner) {
             emitSnackbar(outcome.message)
         }
@@ -814,25 +990,57 @@ class NegaritViewModel(
     }
 
     private fun pauseModelDownload(modelId: String, current: DownloadState.Downloading) {
-        cancelFlags[modelId]?.set(true)
-        downloadJobs[modelId]?.cancel()
+        pauseFlags[modelId]?.set(true)
+        activeCalls.remove(modelId)?.cancel()
+        downloadJobs.remove(modelId)?.cancel()
+        val diskBytes = if (current.isSimulated) {
+            current.downloadedBytes
+        } else {
+            container.downloader.partFile(modelId).takeIf { it.exists() }?.length() ?: current.downloadedBytes
+        }
         val paused = DownloadState.Paused(
-            downloadedBytes = current.downloadedBytes,
+            downloadedBytes = diskBytes.coerceIn(0L, current.totalBytes.coerceAtLeast(diskBytes)),
             totalBytes = current.totalBytes,
             isSimulated = current.isSimulated
         )
         _modelState.update { state ->
-            state.copy(states = state.states + (modelId to paused))
+            state.copy(
+                states = state.states + (modelId to paused),
+                modelFeedback = "Paused $modelId — .part file preserved for Resume."
+            )
         }
         viewModelScope.launch {
             persistModelState(modelId, paused)
         }
     }
 
+    /** Aborts the active OkHttp call/coroutine, deletes the `.part` file, resets bytes to 0, and returns the card to Idle. */
+    fun cancelModelDownload(modelId: String) {
+        cancelFlags[modelId]?.set(true)
+        pauseFlags[modelId]?.set(false)
+        activeCalls.remove(modelId)?.cancel()
+        downloadJobs.remove(modelId)?.cancel()
+        viewModelScope.launch {
+            container.downloader.deleteModel(modelId)
+            val preservedUrl = _modelState.value.customUrls[modelId].orEmpty()
+            container.preferencesRepository.removeModelRecord(modelId, preserveCustomUrl = preservedUrl)
+            _modelState.update { state ->
+                state.copy(
+                    states = state.states + (modelId to DownloadState.Idle),
+                    freeStorageLabel = formatFreeStorage(container.downloader.availableStorageBytes()),
+                    modelFeedback = "Cancelled $modelId — partial file deleted and reset to Idle."
+                )
+            }
+        }
+    }
+
     private fun startRealDownload(entry: ModelCatalogEntry, customUrl: String?, wifiOnly: Boolean) {
         val cancelFlag = AtomicBoolean(false)
+        val pauseFlag = AtomicBoolean(false)
         cancelFlags[entry.id] = cancelFlag
-        downloadJobs[entry.id]?.cancel()
+        pauseFlags[entry.id] = pauseFlag
+        activeCalls.remove(entry.id)?.cancel()
+        downloadJobs.remove(entry.id)?.cancel()
         _modelState.update { it.copy(modelFeedback = null) }
 
         downloadJobs[entry.id] = viewModelScope.launch {
@@ -841,12 +1049,28 @@ class NegaritViewModel(
                 overrideUrl = customUrl,
                 wifiOnly = wifiOnly,
                 isCancelled = { cancelFlag.get() },
+                isPaused = { pauseFlag.get() },
+                onCallCreated = { call -> activeCalls[entry.id] = call },
                 onState = { newState ->
-                    _modelState.update { state ->
-                        state.copy(states = state.states + (entry.id to newState))
+                    if (!cancelFlag.get()) {
+                        _modelState.update { state ->
+                            state.copy(states = state.states + (entry.id to newState))
+                        }
                     }
                 }
             )
+            activeCalls.remove(entry.id)
+            if (cancelFlag.get() || result is DownloadState.Idle) {
+                val preservedUrl = _modelState.value.customUrls[entry.id].orEmpty()
+                container.preferencesRepository.removeModelRecord(entry.id, preserveCustomUrl = preservedUrl)
+                _modelState.update { state ->
+                    state.copy(
+                        states = state.states + (entry.id to DownloadState.Idle),
+                        freeStorageLabel = formatFreeStorage(container.downloader.availableStorageBytes())
+                    )
+                }
+                return@launch
+            }
             persistModelState(entry.id, result)
             _modelState.update { state ->
                 state.copy(
@@ -880,6 +1104,11 @@ class NegaritViewModel(
             return
         }
 
+        val cancelFlag = AtomicBoolean(false)
+        val pauseFlag = AtomicBoolean(false)
+        cancelFlags[entry.id] = cancelFlag
+        pauseFlags[entry.id] = pauseFlag
+
         val total = entry.sizeBytes
         var downloaded = when (current) {
             is DownloadState.Paused -> current.downloadedBytes
@@ -888,31 +1117,38 @@ class NegaritViewModel(
         }
         container.downloader.touchDemoPartFile(entry.id)
 
-        downloadJobs[entry.id]?.cancel()
+        downloadJobs.remove(entry.id)?.cancel()
         downloadJobs[entry.id] = viewModelScope.launch {
-            val stepBytes = (total * 8L) / 100L
+            val stepBytes = (total * 7L) / 100L
+            val simSpeedMbps = if (entry.id == "gemma_3_1b_it_litert") 8.4 else 5.2
             while (downloaded < total) {
+                if (cancelFlag.get() || pauseFlag.get()) return@launch
                 downloaded = (downloaded + stepBytes).coerceAtMost(total)
+                val remainingMb = ((total - downloaded).coerceAtLeast(0L)) / (1024.0 * 1024.0)
+                val etaSec = (remainingMb / simSpeedMbps).toLong().coerceAtLeast(if (downloaded < total) 1L else 0L)
                 _modelState.update { state ->
                     state.copy(
                         states = state.states + (
                             entry.id to DownloadState.Downloading(
                                 downloadedBytes = downloaded,
                                 totalBytes = total,
-                                speedMbps = 4.6,
+                                speedMbps = simSpeedMbps,
                                 rangeSupported = true,
                                 httpStatus = 206,
-                                isSimulated = true
+                                isSimulated = true,
+                                etaSeconds = etaSec
                             )
                         )
                     )
                 }
-                delay(180)
+                delay(200)
             }
+            if (cancelFlag.get() || pauseFlag.get()) return@launch
             _modelState.update { state ->
                 state.copy(states = state.states + (entry.id to DownloadState.Verifying(total, isSimulated = true)))
             }
-            delay(350)
+            delay(400)
+            if (cancelFlag.get() || pauseFlag.get()) return@launch
             val ready = DownloadState.Ready(
                 localPath = "simulated/${entry.id}.bin",
                 sha256Verified = false,
@@ -930,9 +1166,21 @@ class NegaritViewModel(
         }
     }
 
+    fun testSlmModel(modelId: String) {
+        val sample = if (modelId == "gemma_3_1b_it_litert") {
+            "ማንቂያ ሰዓት 12፡30 አድርግ"
+        } else {
+            "መልዕክት ለኤልሳ ላክ፡ ሰላም ነው"
+        }
+        applyPlaygroundSample(sample)
+        emitSnackbar("Tested $modelId in Local Intent Playground.")
+    }
+
     fun deleteModel(modelId: String) {
         cancelFlags[modelId]?.set(true)
-        downloadJobs[modelId]?.cancel()
+        pauseFlags[modelId]?.set(false)
+        activeCalls.remove(modelId)?.cancel()
+        downloadJobs.remove(modelId)?.cancel()
         viewModelScope.launch {
             container.downloader.deleteModel(modelId)
             val preservedUrl = _modelState.value.customUrls[modelId].orEmpty()
@@ -1083,9 +1331,13 @@ class NegaritViewModel(
     fun runIntentPlayground() {
         viewModelScope.launch {
             val text = _modelState.value.playgroundInput
-            val plan = DeterministicPlanner.parseOrNull(text)
-                ?: container.slmPlanner.plan(text)
-            _modelState.update { it.copy(playgroundOutputJson = plan.toJsonString()) }
+            val tier1 = DeterministicPlanner.parseOrNull(text)
+            val output = when {
+                tier1 != null -> tier1.toJsonString()
+                featureGates.value.isSlmReady -> container.slmPlanner.plan(text).toJsonString()
+                else -> """{ "intent": "UNMATCHED", "tier": 2, "slmStatus": "LOCKED", "hint": "Download Gemma 3 270M or 1B-IT in Models" }"""
+            }
+            _modelState.update { it.copy(playgroundOutputJson = output) }
         }
     }
 
@@ -1093,8 +1345,10 @@ class NegaritViewModel(
         countdownJob?.cancel()
         listenJob?.cancel()
         cancelFlags.values.forEach { it.set(true) }
+        activeCalls.values.forEach { it.cancel() }
         downloadJobs.values.forEach { it.cancel() }
-        container.audioCaptureManager.stop()
+        container.asrController.cancel()
+        container.ttsManager.stop()
         container.stopVoiceService()
         super.onCleared()
     }

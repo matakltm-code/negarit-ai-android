@@ -13,6 +13,7 @@ import com.example.model.ModelCatalogEntry
 import com.example.model.ModelKind
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -319,6 +320,8 @@ class ResumableModelDownloader(
         overrideUrl: String? = null,
         wifiOnly: Boolean,
         isCancelled: () -> Boolean,
+        isPaused: () -> Boolean = { false },
+        onCallCreated: ((Call) -> Unit)? = null,
         onState: (DownloadState) -> Unit
     ): DownloadState = withContext(Dispatchers.IO) {
         val part = partFile(entry.id)
@@ -371,8 +374,10 @@ class ResumableModelDownloader(
             requestBuilder.addHeader("Range", "bytes=$existingBytes-")
         }
 
+        val call = client.newCall(requestBuilder.build())
+        onCallCreated?.invoke(call)
         try {
-            client.newCall(requestBuilder.build()).execute().use { response ->
+            call.execute().use { response ->
                 val isPartial = response.code == 206
                 if (response.code == 416) {
                     if (part.exists() && part.length() > 0L) {
@@ -449,6 +454,10 @@ class ResumableModelDownloader(
                     body.byteStream().use { input ->
                         while (true) {
                             if (isCancelled()) {
+                                part.delete()
+                                return@withContext DownloadState.Idle.also(onState)
+                            }
+                            if (isPaused()) {
                                 return@withContext DownloadState.Paused(
                                     downloadedBytes = downloaded,
                                     totalBytes = totalBytes,
@@ -463,7 +472,14 @@ class ResumableModelDownloader(
                             if (now - lastEmitMs >= 120L || downloaded >= totalBytes) {
                                 lastEmitMs = now
                                 val elapsedSec = ((now - startTimeMs) / 1000.0).coerceAtLeast(0.1)
-                                val speedMbps = ((downloaded - startOffset) / (1024.0 * 1024.0)) / elapsedSec
+                                val bytesPerSec = ((downloaded - startOffset) / elapsedSec).coerceAtLeast(1.0)
+                                val speedMbps = bytesPerSec / (1024.0 * 1024.0)
+                                val remaining = (totalBytes - downloaded).coerceAtLeast(0L)
+                                val etaSec = if (remaining > 0L && bytesPerSec > 1024.0) {
+                                    (remaining / bytesPerSec).toLong().coerceAtLeast(1L)
+                                } else {
+                                    0L
+                                }
                                 onState(
                                     DownloadState.Downloading(
                                         downloadedBytes = downloaded,
@@ -471,7 +487,8 @@ class ResumableModelDownloader(
                                         speedMbps = speedMbps,
                                         rangeSupported = isPartial,
                                         httpStatus = response.code,
-                                        isSimulated = false
+                                        isSimulated = false,
+                                        etaSeconds = etaSec
                                     )
                                 )
                             }
@@ -489,6 +506,18 @@ class ResumableModelDownloader(
                 )
             }
         } catch (e: Exception) {
+            if (isCancelled()) {
+                part.delete()
+                return@withContext DownloadState.Idle.also(onState)
+            }
+            if (isPaused()) {
+                val savedBytes = part.takeIf { it.exists() }?.length() ?: existingBytes
+                return@withContext DownloadState.Paused(
+                    downloadedBytes = savedBytes,
+                    totalBytes = entry.sizeBytes.coerceAtLeast(savedBytes),
+                    isSimulated = false
+                ).also(onState)
+            }
             DownloadState.Failed(
                 message = e.message?.take(72) ?: "Offline — model host unreachable",
                 downloadedBytes = part.takeIf { it.exists() }?.length() ?: 0L,

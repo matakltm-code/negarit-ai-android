@@ -10,11 +10,10 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.net.Uri
 import android.provider.AlarmClock
-import android.speech.tts.TextToSpeech
 import androidx.core.content.ContextCompat
 import com.example.model.ActionPlan
+import com.example.model.AppLanguage
 import com.example.model.UserPreferences
-import java.util.Locale
 
 data class ExecutionOutcome(
     val success: Boolean,
@@ -29,25 +28,13 @@ data class ExecutionOutcome(
  * - Uses Intent.ACTION_DIAL by default; ACTION_CALL only when explicitly enabled AND CALL_PHONE granted.
  * - Handles ActivityNotFoundException & CameraAccessException with bilingual Amharic/English feedback.
  */
-class ActionExecutor(private val context: Context) {
+class ActionExecutor(
+    private val context: Context,
+    val ttsManager: TtsFeedbackManager = TtsFeedbackManager(context)
+) {
 
     @Volatile
     private var torchEnabled: Boolean = false
-
-    @Volatile
-    private var tts: TextToSpeech? = null
-    private var ttsReady: Boolean = false
-
-    init {
-        runCatching {
-            tts = TextToSpeech(context.applicationContext) { status ->
-                ttsReady = status == TextToSpeech.SUCCESS
-                if (ttsReady) {
-                    tts?.language = Locale.forLanguageTag("am-ET")
-                }
-            }
-        }
-    }
 
     fun hasCallPhonePermission(): Boolean {
         return ContextCompat.checkSelfPermission(
@@ -246,15 +233,21 @@ class ActionExecutor(private val context: Context) {
         }
     }
 
-    fun speakConfirmation(text: String, enabled: Boolean) {
-        if (!enabled || !ttsReady) return
-        runCatching {
-            tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "negarit_confirm")
-        }
+    fun speakConfirmation(
+        text: String,
+        enabled: Boolean,
+        language: AppLanguage = AppLanguage.AMHARIC,
+        englishFallback: String? = null
+    ): Boolean {
+        return ttsManager.speak(
+            text = text,
+            language = language,
+            enabled = enabled,
+            englishFallback = englishFallback
+        )
     }
 
     fun shutdown() {
-        runCatching { tts?.stop() }
-        runCatching { tts?.shutdown() }
+        ttsManager.shutdown()
     }
 }

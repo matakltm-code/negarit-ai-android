@@ -8,6 +8,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -29,12 +31,14 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -49,6 +53,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -56,6 +61,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
@@ -63,6 +70,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.model.DownloadState
+import com.example.model.FeatureGateState
 import com.example.model.ModelCatalogEntry
 import com.example.model.ModelKind
 import com.example.ui.ModelManagerUiState
@@ -73,6 +81,7 @@ import com.example.ui.theme.forBilingualText
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
+import kotlin.math.roundToInt
 
 private val PLAYGROUND_SAMPLES = listOf(
     "Call" to "ለአበበ ደውል",
@@ -86,11 +95,14 @@ private val PLAYGROUND_SAMPLES = listOf(
 @Composable
 fun ModelManagerScreen(
     uiState: ModelManagerUiState,
+    featureGates: FeatureGateState,
     wifiOnly: Boolean,
     onToggleWifiOnly: (Boolean) -> Unit,
     onToggleSimulatedDemo: (Boolean) -> Unit,
     onRunAsrTest: () -> Unit,
+    onTestSlm: (String) -> Unit,
     onToggleModelDownload: (String) -> Unit,
+    onCancelModelDownload: (String) -> Unit,
     onDeleteModel: (String) -> Unit,
     onReverifyModel: (String) -> Unit,
     onSaveCustomUrl: (String, String) -> Unit,
@@ -102,6 +114,8 @@ fun ModelManagerScreen(
 ) {
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
+    val scrollState = rememberScrollState()
+    var gemmaSectionOffsetPx by remember { mutableIntStateOf(0) }
     var copiedJson by remember { mutableStateOf(false) }
     var editingUrlEntry by remember { mutableStateOf<ModelCatalogEntry?>(null) }
 
@@ -119,7 +133,7 @@ fun ModelManagerScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 520.dp)
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scrollState)
                 .padding(horizontal = 16.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
@@ -315,11 +329,12 @@ fun ModelManagerScreen(
                         customUrl = uiState.customUrls[asrEntry.id],
                         extraStatusText = uiState.asrTestStatus,
                         primaryTestTag = "btn_asr_download",
-                        secondaryButtonLabel = if (uiState.isTestingAsr) "Testing..." else "Test Model",
-                        secondaryButtonEnabled = !uiState.isTestingAsr,
-                        secondaryButtonTestTag = "btn_test_asr",
-                        onSecondaryClick = onRunAsrTest,
+                        testButtonLabel = if (uiState.isTestingAsr) "Testing..." else "Test",
+                        testButtonEnabled = !uiState.isTestingAsr,
+                        testButtonTestTag = "btn_test_asr",
+                        onTestClick = onRunAsrTest,
                         onDownloadOrPause = { onToggleModelDownload(asrEntry.id) },
+                        onCancel = { onCancelModelDownload(asrEntry.id) },
                         onDelete = { onDeleteModel(asrEntry.id) },
                         onReverify = { onReverifyModel(asrEntry.id) },
                         onEditUrl = { editingUrlEntry = asrEntry }
@@ -362,7 +377,12 @@ fun ModelManagerScreen(
             }
 
             // Offline Intent SLM Section
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.onGloballyPositioned { coords ->
+                    gemmaSectionOffsetPx = coords.positionInParent().y.roundToInt()
+                },
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Text(
                     text = "አስተዋይ ረዳት ሞዴል / Optional LiteRT-LM Packs",
                     style = MaterialTheme.typography.titleMedium.forBilingualText("አስተዋይ"),
@@ -378,7 +398,12 @@ fun ModelManagerScreen(
                         customUrl = uiState.customUrls[entry.id],
                         extraStatusText = entry.licenseNote,
                         primaryTestTag = tag,
+                        testButtonLabel = "Test",
+                        testButtonEnabled = true,
+                        testButtonTestTag = "btn_test_${entry.id}",
+                        onTestClick = { onTestSlm(entry.id) },
                         onDownloadOrPause = { onToggleModelDownload(entry.id) },
+                        onCancel = { onCancelModelDownload(entry.id) },
                         onDelete = { onDeleteModel(entry.id) },
                         onReverify = { onReverifyModel(entry.id) },
                         onEditUrl = { editingUrlEntry = entry }
@@ -396,11 +421,74 @@ fun ModelManagerScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = "Local Intent Playground",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "Local Intent Playground",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (featureGates.isSlmReady) {
+                                        MaterialTheme.colorScheme.primaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.secondaryContainer
+                                    },
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (featureGates.isSlmReady) {
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                                        } else {
+                                            MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f)
+                                        }
+                                    ),
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .clickable(enabled = !featureGates.isSlmReady) {
+                                            scope.launch {
+                                                scrollState.animateScrollTo(gemmaSectionOffsetPx)
+                                            }
+                                        }
+                                        .testTag("badge_tier2_slm_gate")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (featureGates.isSlmReady) {
+                                                Icons.Filled.CheckCircle
+                                            } else {
+                                                Icons.Filled.Lock
+                                            },
+                                            contentDescription = "Tier 2 SLM gate status",
+                                            tint = if (featureGates.isSlmReady) {
+                                                MaterialTheme.colorScheme.onPrimaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.onSecondaryContainer
+                                            },
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = featureGates.slmGateBadge,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (featureGates.isSlmReady) {
+                                                MaterialTheme.colorScheme.onPrimaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.onSecondaryContainer
+                                            },
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
                             Surface(
                                 shape = CircleShape,
                                 color = if (copiedJson) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -610,6 +698,22 @@ fun ModelManagerScreen(
     }
 }
 
+private fun formatEta(etaSeconds: Long?): String? {
+    if (etaSeconds == null || etaSeconds <= 0L) return null
+    val mins = etaSeconds / 60L
+    val secs = etaSeconds % 60L
+    return when {
+        mins >= 60L -> {
+            val hrs = mins / 60L
+            val remMins = mins % 60L
+            "ETA ${hrs}h ${remMins}m"
+        }
+        mins > 0L -> String.format(Locale.US, "ETA %dm %02ds", mins, secs)
+        else -> "ETA ${secs}s"
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ModelPackCard(
     entry: ModelCatalogEntry,
@@ -618,13 +722,14 @@ private fun ModelPackCard(
     extraStatusText: String,
     primaryTestTag: String,
     onDownloadOrPause: () -> Unit,
+    onCancel: () -> Unit,
     onDelete: () -> Unit,
     onReverify: () -> Unit,
     onEditUrl: () -> Unit,
-    secondaryButtonLabel: String? = null,
-    secondaryButtonEnabled: Boolean = true,
-    secondaryButtonTestTag: String? = null,
-    onSecondaryClick: (() -> Unit)? = null
+    testButtonLabel: String = "Test",
+    testButtonEnabled: Boolean = true,
+    testButtonTestTag: String? = null,
+    onTestClick: (() -> Unit)? = null
 ) {
     val totalMb = (entry.sizeBytes / (1024.0 * 1024.0))
     val progressFraction = when (state) {
@@ -748,8 +853,9 @@ private fun ModelPackCard(
                         text = when (state) {
                             is DownloadState.Downloading -> {
                                 val speed = String.format(Locale.US, "%.1f", state.speedMbps)
+                                val eta = formatEta(state.etaSeconds)
                                 val tag = if (state.isSimulated) "Demo" else if (state.rangeSupported) "HTTP 206" else "HTTP 200"
-                                "$speed MB/s • $tag"
+                                listOfNotNull("$speed MB/s", eta, tag).joinToString(" • ")
                             }
                             is DownloadState.Paused -> if (state.isSimulated) "Paused (Demo)" else "Paused • .part saved"
                             is DownloadState.Verifying -> "Checking SHA-256"
@@ -778,124 +884,224 @@ private fun ModelPackCard(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 1.dp)
 
-            // Action Row: Download/Pause/Ready + Secondary (Test or Re-verify) + URL + Delete
+            // Action Row: Independent per-model state machine controls
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                val buttonLabel = when (state) {
-                    is DownloadState.Downloading -> "Pause"
-                    is DownloadState.Ready -> "Ready ✓"
-                    is DownloadState.Verifying -> "Checking"
-                    is DownloadState.Paused -> "Resume"
-                    is DownloadState.Failed -> "Retry"
-                    DownloadState.Idle -> "Download"
-                }
+                FlowRow(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val canCancel = state is DownloadState.Downloading ||
+                        state is DownloadState.Paused ||
+                        state is DownloadState.Failed
 
-                if (isReady) {
-                    // High-contrast Ready ✓ pill button
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag(primaryTestTag)
-                    ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier.padding(horizontal = 16.dp)
+                    when (state) {
+                        DownloadState.Idle -> {
+                            Button(
+                                onClick = onDownloadOrPause,
+                                shape = CircleShape,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary
+                                ),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag(primaryTestTag)
+                            ) {
+                                Text(text = "Download", style = MaterialTheme.typography.labelLarge)
+                            }
+                        }
+
+                        is DownloadState.Downloading -> {
+                            Button(
+                                onClick = onDownloadOrPause,
+                                shape = CircleShape,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.secondary,
+                                    contentColor = MaterialTheme.colorScheme.onSecondary
+                                ),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag(primaryTestTag)
+                            ) {
+                                Text(text = "Pause", style = MaterialTheme.typography.labelLarge)
+                            }
+                        }
+
+                        is DownloadState.Paused -> {
+                            Button(
+                                onClick = onDownloadOrPause,
+                                shape = CircleShape,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary
+                                ),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag(primaryTestTag)
+                            ) {
+                                Text(text = "Resume", style = MaterialTheme.typography.labelLarge)
+                            }
+                        }
+
+                        is DownloadState.Verifying -> {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag(primaryTestTag)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Text(
+                                        text = "SHA-256...",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        }
+
+                        is DownloadState.Ready -> {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag(primaryTestTag)
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(horizontal = 14.dp)
+                                ) {
+                                    Text(
+                                        text = "Ready ✓",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                }
+                            }
+
+                            if (onTestClick != null) {
+                                OutlinedButton(
+                                    onClick = onTestClick,
+                                    enabled = testButtonEnabled,
+                                    shape = CircleShape,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .let { if (testButtonTestTag != null) it.testTag(testButtonTestTag) else it }
+                                ) {
+                                    Text(
+                                        text = testButtonLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+
+                            OutlinedButton(
+                                onClick = onReverify,
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("btn_verify_${entry.id}")
+                            ) {
+                                Text(
+                                    text = "Re-verify",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+
+                        is DownloadState.Failed -> {
+                            Button(
+                                onClick = onDownloadOrPause,
+                                shape = CircleShape,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary
+                                ),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag(primaryTestTag)
+                            ) {
+                                Text(text = "Retry", style = MaterialTheme.typography.labelLarge)
+                            }
+                        }
+                    }
+
+                    if (canCancel) {
+                        OutlinedButton(
+                            onClick = onCancel,
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("btn_cancel_${entry.id}")
                         ) {
                             Text(
-                                text = buttonLabel,
+                                text = "Cancel",
                                 style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                                color = MaterialTheme.colorScheme.error
                             )
                         }
                     }
-                } else {
-                    Button(
-                        onClick = onDownloadOrPause,
-                        enabled = state !is DownloadState.Verifying,
-                        shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary
-                        ),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag(primaryTestTag)
-                    ) {
-                        Text(text = buttonLabel, style = MaterialTheme.typography.labelLarge)
-                    }
                 }
 
-                if (secondaryButtonLabel != null && onSecondaryClick != null) {
-                    OutlinedButton(
-                        onClick = onSecondaryClick,
-                        enabled = secondaryButtonEnabled,
-                        shape = CircleShape,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .let { if (secondaryButtonTestTag != null) it.testTag(secondaryButtonTestTag) else it }
-                    ) {
-                        Text(
-                            text = secondaryButtonLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                } else if (isReady) {
-                    OutlinedButton(
-                        onClick = onReverify,
-                        shape = CircleShape,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("btn_verify_${entry.id}")
-                    ) {
-                        Text(
-                            text = "Re-verify",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.weight(1f))
-
-                IconButton(
-                    onClick = onEditUrl,
-                    modifier = Modifier.testTag("btn_url_${entry.id}")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Link,
-                        contentDescription = "Configure custom HTTPS URL",
-                        tint = if (!customUrl.isNullOrBlank()) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-
-                if (canDelete) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(
-                        onClick = onDelete,
-                        modifier = Modifier.testTag("btn_delete_${entry.id}")
+                        onClick = onEditUrl,
+                        modifier = Modifier.testTag("btn_url_${entry.id}")
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.DeleteOutline,
-                            contentDescription = "Delete downloaded model",
-                            tint = MaterialTheme.colorScheme.error,
+                            imageVector = Icons.Filled.Link,
+                            contentDescription = "Configure custom HTTPS URL",
+                            tint = if (!customUrl.isNullOrBlank()) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
                             modifier = Modifier.size(20.dp)
                         )
+                    }
+
+                    if (canDelete) {
+                        IconButton(
+                            onClick = onDelete,
+                            modifier = Modifier.testTag("btn_delete_${entry.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.DeleteOutline,
+                                contentDescription = "Delete downloaded model",
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                 }
             }

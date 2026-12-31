@@ -18,15 +18,20 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -46,8 +51,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.example.engine.SttSource
+import com.example.engine.TtsAvailabilityStatus
+import com.example.engine.TtsFeedbackManager
 import com.example.model.AccessibilityMode
 import com.example.model.AppLanguage
+import com.example.model.FeatureGateState
 import com.example.model.UserPreferences
 import com.example.ui.components.RestrictedSettingsHelperCard
 import com.example.ui.components.StatusPill
@@ -62,6 +71,7 @@ import kotlin.math.roundToInt
 @Composable
 fun SettingsScreen(
     preferences: UserPreferences,
+    featureGates: FeatureGateState,
     onSelectLanguage: (AppLanguage) -> Unit,
     onSelectAccessibilityMode: (AccessibilityMode) -> Unit,
     onVadChanged: (Int) -> Unit,
@@ -160,6 +170,34 @@ fun SettingsScreen(
                         }
                     }
                 }
+
+                featureGates.languageWarning?.let { warning ->
+                    TonalCard(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                        borderColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f),
+                        cornerRadius = 12.dp
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.WarningAmber,
+                                contentDescription = "Language model warning",
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = warning,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        }
+                    }
+                }
             }
 
             // Audio & VAD Controls
@@ -208,6 +246,78 @@ fun SettingsScreen(
                         testTag = "switch_voice_confirm",
                         onCheckedChange = onVoiceConfirmChanged
                     )
+
+                    val ttsContainer = when (featureGates.ttsStatus) {
+                        TtsAvailabilityStatus.READY -> MaterialTheme.colorScheme.primaryContainer
+                        TtsAvailabilityStatus.MISSING_VOICE_PACK -> MaterialTheme.colorScheme.secondaryContainer
+                        TtsAvailabilityStatus.UNAVAILABLE -> MaterialTheme.colorScheme.errorContainer
+                        TtsAvailabilityStatus.DISABLED,
+                        TtsAvailabilityStatus.INITIALIZING -> MaterialTheme.colorScheme.surfaceContainerHigh
+                    }
+                    val ttsContent = when (featureGates.ttsStatus) {
+                        TtsAvailabilityStatus.READY -> MaterialTheme.colorScheme.onPrimaryContainer
+                        TtsAvailabilityStatus.MISSING_VOICE_PACK -> MaterialTheme.colorScheme.onSecondaryContainer
+                        TtsAvailabilityStatus.UNAVAILABLE -> MaterialTheme.colorScheme.onErrorContainer
+                        TtsAvailabilityStatus.DISABLED,
+                        TtsAvailabilityStatus.INITIALIZING -> MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                    val ttsBorder = when (featureGates.ttsStatus) {
+                        TtsAvailabilityStatus.READY -> MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                        TtsAvailabilityStatus.MISSING_VOICE_PACK -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f)
+                        TtsAvailabilityStatus.UNAVAILABLE -> MaterialTheme.colorScheme.error.copy(alpha = 0.5f)
+                        TtsAvailabilityStatus.DISABLED,
+                        TtsAvailabilityStatus.INITIALIZING -> MaterialTheme.colorScheme.outlineVariant
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "TTS Availability",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            StatusPill(
+                                text = featureGates.ttsStatus.badgeLabel,
+                                containerColor = ttsContainer,
+                                contentColor = ttsContent,
+                                borderColor = ttsBorder
+                            )
+                        }
+                        Text(
+                            text = featureGates.ttsStatusDetail,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (featureGates.ttsStatus == TtsAvailabilityStatus.MISSING_VOICE_PACK) {
+                            OutlinedButton(
+                                onClick = {
+                                    val opened = TtsFeedbackManager.openTtsSettings(context)
+                                    if (!opened) {
+                                        onStatusMessage("Could not open device TTS settings")
+                                    }
+                                },
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("btn_open_tts_settings")
+                            ) {
+                                Text(
+                                    text = "Install Voice Pack",
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
@@ -388,15 +498,53 @@ fun SettingsScreen(
                             color = MaterialTheme.colorScheme.secondary
                         )
                         StatusPill(
-                            text = "Simulated Metrics",
-                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                            borderColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)
+                            text = if (featureGates.simulatedDemoMode) "Demo Mode" else "Live State",
+                            containerColor = if (featureGates.simulatedDemoMode) {
+                                MaterialTheme.colorScheme.secondaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.primaryContainer
+                            },
+                            contentColor = if (featureGates.simulatedDemoMode) {
+                                MaterialTheme.colorScheme.onSecondaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            },
+                            borderColor = if (featureGates.simulatedDemoMode) {
+                                MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)
+                            } else {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                            }
                         )
                     }
-                    DiagnosticRow("TinyASR Engine Status", "Simulated • INT4", MaterialTheme.colorScheme.secondary)
-                    DiagnosticRow("Model RAM Usage", "~40 MB (Simulated)", MaterialTheme.colorScheme.onSurfaceVariant)
-                    DiagnosticRow("NDK 16 KB Alignment", "Simulated • CI Audited", MaterialTheme.colorScheme.secondary)
+                    DiagnosticRow(
+                        "Active STT Source",
+                        featureGates.activeSttSource.badgeLabel,
+                        when (featureGates.activeSttSource) {
+                            SttSource.NATIVE_TINY_ASR -> MaterialTheme.colorScheme.primary
+                            SttSource.SYSTEM_STT -> MaterialTheme.colorScheme.tertiary
+                            SttSource.SIMULATED -> MaterialTheme.colorScheme.secondary
+                        }
+                    )
+                    DiagnosticRow(
+                        "Tier 2 SLM Status",
+                        if (featureGates.isSlmReady) featureGates.activeSlmName ?: "Ready" else "Locked",
+                        if (featureGates.isSlmReady) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary
+                    )
+                    DiagnosticRow(
+                        "TTS Status",
+                        featureGates.ttsStatus.badgeLabel,
+                        when (featureGates.ttsStatus) {
+                            TtsAvailabilityStatus.READY -> MaterialTheme.colorScheme.primary
+                            TtsAvailabilityStatus.MISSING_VOICE_PACK -> MaterialTheme.colorScheme.secondary
+                            TtsAvailabilityStatus.UNAVAILABLE -> MaterialTheme.colorScheme.error
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    )
+                    DiagnosticRow(
+                        "Banking Safety Gate",
+                        if (featureGates.isBankingSafetyEnabled) "Fail-Closed ON" else "OFF",
+                        if (featureGates.isBankingSafetyEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                    )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 1.dp)
                     DiagnosticRow(
                         "Safety Policy Mode",
@@ -408,7 +556,7 @@ fun SettingsScreen(
                         }
                     )
                     Text(
-                        text = "Native JNI/NDK telemetry will replace Simulated values once TinyASR/LiteRT-LM native libraries are linked in Android Studio.",
+                        text = "Live mode automatically switches from Android System STT to TinyASR once native sherpa-onnx libraries and a SHA-256 verified model pack are ready.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

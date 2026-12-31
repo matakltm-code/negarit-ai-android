@@ -1,5 +1,11 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -51,10 +57,12 @@ import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FlashlightOn
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.filled.StopCircle
 import androidx.compose.material.icons.filled.Translate
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -78,15 +86,19 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.example.engine.SttSource
 import com.example.model.ActionPlan
-import com.example.model.AudioCaptureMode
+import com.example.model.FeatureGateState
+import com.example.model.MicGateAction
 import com.example.model.UserPreferences
 import com.example.model.VoicePipelineState
 import com.example.ui.PendingConfirmationState
@@ -94,7 +106,6 @@ import com.example.ui.VoiceHubUiState
 import com.example.ui.components.StatusPill
 import com.example.ui.components.TonalCard
 import com.example.ui.theme.MonoSmallStyle
-import com.example.ui.theme.NotoSansEthiopicFamily
 import com.example.ui.theme.forBilingualText
 import kotlin.math.ceil
 import kotlin.math.roundToInt
@@ -103,6 +114,7 @@ import kotlin.math.roundToInt
 fun VoiceHubScreen(
     uiState: VoiceHubUiState,
     preferences: UserPreferences,
+    featureGates: FeatureGateState,
     isVoiceServiceRunning: Boolean,
     onMicOrbClick: () -> Unit,
     onKillPipeline: () -> Unit,
@@ -113,8 +125,25 @@ fun VoiceHubScreen(
     onDismissBanner: () -> Unit,
     onToggleOverlayPreview: () -> Unit,
     onHideOverlayPreview: () -> Unit,
+    onNavigateToModels: () -> Unit,
+    onPermissionsChanged: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) {
+        onPermissionsChanged()
+    }
+    val openOverlaySettings: () -> Unit = {
+        runCatching {
+            val intent = Intent(
+                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:${context.packageName}")
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+        }
+    }
     val extraScrollBottomPadding = when {
         uiState.confirmation != null -> 240.dp
         uiState.executionBanner != null && uiState.showFloatingOverlayPreview -> 168.dp
@@ -179,95 +208,171 @@ fun VoiceHubScreen(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                     }
+                    val stripStatusText = when {
+                        featureGates.languageWarning != null && !featureGates.isMicEnabled -> "Model Required"
+                        featureGates.activeSttSource == SttSource.NATIVE_TINY_ASR -> "TinyASR • Ready"
+                        featureGates.activeSttSource == SttSource.SYSTEM_STT -> "System STT • Live"
+                        else -> "Simulated • Demo"
+                    }
+                    val stripStatusColor = when {
+                        !featureGates.isMicEnabled -> MaterialTheme.colorScheme.error
+                        featureGates.activeSttSource == SttSource.NATIVE_TINY_ASR -> MaterialTheme.colorScheme.primary
+                        featureGates.activeSttSource == SttSource.SYSTEM_STT -> MaterialTheme.colorScheme.tertiary
+                        else -> MaterialTheme.colorScheme.secondary
+                    }
                     Text(
-                        text = "TinyASR 35MB • Ready",
+                        text = stripStatusText,
                         style = MonoSmallStyle,
-                        color = MaterialTheme.colorScheme.primary
+                        color = stripStatusColor
                     )
                 }
             }
 
-            // Floating Overlay Preview Banner
+            // Floating Overlay Preview Banner (Gated by SYSTEM_ALERT_WINDOW)
             TonalCard(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primaryContainer)
-                                .border(
-                                    BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
-                                    CircleShape
-                                ),
-                            contentAlignment = Alignment.Center
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.Mic,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (featureGates.canStartOverlay) {
+                                            MaterialTheme.colorScheme.primaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceContainerHighest
+                                        }
+                                    )
+                                    .border(
+                                        BorderStroke(
+                                            1.dp,
+                                            if (featureGates.canStartOverlay) {
+                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
+                                            } else {
+                                                MaterialTheme.colorScheme.outlineVariant
+                                            }
+                                        ),
+                                        CircleShape
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Mic,
+                                    contentDescription = "Floating overlay status",
+                                    tint = if (featureGates.canStartOverlay) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "Floating Overlay Bubble",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = if (featureGates.canStartOverlay) {
+                                        "Drag to move, snaps to screen edge"
+                                    } else {
+                                        "Overlay permission required"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = "Floating Overlay Bubble",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = "Drag to move, snaps to screen edge",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        if (!featureGates.canStartOverlay && !uiState.showFloatingOverlayPreview) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                border = BorderStroke(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.secondary.copy(alpha = 0.6f)
+                                ),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .clip(CircleShape)
+                                    .clickable { openOverlaySettings() }
+                                    .testTag("btn_grant_overlay")
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(horizontal = 14.dp)
+                                ) {
+                                    Text(
+                                        text = "Grant Overlay",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        } else {
+                            Surface(
+                                shape = CircleShape,
+                                color = if (uiState.showFloatingOverlayPreview) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                },
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (uiState.showFloatingOverlayPreview) {
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
+                                    } else {
+                                        MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)
+                                    }
+                                ),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .clip(CircleShape)
+                                    .clickable(enabled = featureGates.canStartOverlay || uiState.showFloatingOverlayPreview) {
+                                        onToggleOverlayPreview()
+                                    }
+                                    .testTag("btn_toggle_float")
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(horizontal = 14.dp)
+                                ) {
+                                    Text(
+                                        text = if (uiState.showFloatingOverlayPreview) "Hide" else "Preview",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = if (uiState.showFloatingOverlayPreview) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.secondary
+                                        }
+                                    )
+                                }
+                            }
                         }
                     }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Surface(
-                        shape = CircleShape,
-                        color = if (uiState.showFloatingOverlayPreview) {
-                            MaterialTheme.colorScheme.primaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerHigh
-                        },
-                        border = BorderStroke(
-                            1.dp,
-                            if (uiState.showFloatingOverlayPreview) {
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
-                            } else {
-                                MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)
-                            }
-                        ),
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .clip(CircleShape)
-                            .clickable { onToggleOverlayPreview() }
-                            .testTag("btn_toggle_float")
-                    ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier.padding(horizontal = 14.dp)
-                        ) {
-                            Text(
-                                text = if (uiState.showFloatingOverlayPreview) "Hide" else "Preview",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (uiState.showFloatingOverlayPreview) {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.secondary
-                                }
-                            )
-                        }
+
+                    if (!featureGates.canStartOverlay && featureGates.overlayGateReason != null) {
+                        Text(
+                            text = featureGates.overlayGateReason,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }
@@ -310,40 +415,134 @@ fun VoiceHubScreen(
                             contentColor = stateColor,
                             borderColor = stateColor.copy(alpha = 0.45f)
                         )
-                        val isLive = uiState.captureMode == AudioCaptureMode.LIVE_AUDIO
+                        val displayedSource = if (uiState.isListening) {
+                            uiState.sttSource
+                        } else {
+                            featureGates.activeSttSource
+                        }
+                        val sourceContainer = when (displayedSource) {
+                            SttSource.NATIVE_TINY_ASR -> MaterialTheme.colorScheme.primaryContainer
+                            SttSource.SYSTEM_STT -> MaterialTheme.colorScheme.tertiaryContainer
+                            SttSource.SIMULATED -> MaterialTheme.colorScheme.surfaceContainerHigh
+                        }
+                        val sourceContent = when (displayedSource) {
+                            SttSource.NATIVE_TINY_ASR -> MaterialTheme.colorScheme.onPrimaryContainer
+                            SttSource.SYSTEM_STT -> MaterialTheme.colorScheme.onTertiaryContainer
+                            SttSource.SIMULATED -> MaterialTheme.colorScheme.secondary
+                        }
+                        val sourceBorder = when (displayedSource) {
+                            SttSource.NATIVE_TINY_ASR -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                            SttSource.SYSTEM_STT -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.5f)
+                            SttSource.SIMULATED -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)
+                        }
                         StatusPill(
-                            text = if (isLive) "Live Audio" else "Simulated",
-                            containerColor = if (isLive) {
-                                MaterialTheme.colorScheme.primaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerHigh
-                            },
-                            contentColor = if (isLive) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.secondary
-                            },
-                            borderColor = if (isLive) {
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-                            } else {
-                                MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)
-                            }
+                            text = displayedSource.badgeLabel,
+                            containerColor = sourceContainer,
+                            contentColor = sourceContent,
+                            borderColor = sourceBorder
                         )
+                    }
+
+                    // Inline Mic / Language Gate Banner
+                    featureGates.micGateReason?.let { reason ->
+                        val isHardLocked = !featureGates.isMicEnabled
+                        TonalCard(
+                            containerColor = if (isHardLocked) {
+                                MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f)
+                            } else {
+                                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
+                            },
+                            borderColor = if (isHardLocked) {
+                                MaterialTheme.colorScheme.error.copy(alpha = 0.5f)
+                            } else {
+                                MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f)
+                            },
+                            cornerRadius = 14.dp
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.WarningAmber,
+                                    contentDescription = "Voice gate notice",
+                                    tint = if (isHardLocked) {
+                                        MaterialTheme.colorScheme.onErrorContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                    },
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = reason,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (isHardLocked) {
+                                        MaterialTheme.colorScheme.onErrorContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                when (featureGates.micGateAction) {
+                                    MicGateAction.GRANT_MIC_PERMISSION -> {
+                                        Button(
+                                            onClick = { micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) },
+                                            shape = CircleShape,
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("btn_gate_grant_mic")
+                                        ) {
+                                            Text(
+                                                text = "Grant Mic",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                    MicGateAction.GO_TO_MODELS -> {
+                                        Button(
+                                            onClick = onNavigateToModels,
+                                            shape = CircleShape,
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("btn_gate_go_models")
+                                        ) {
+                                            Text(
+                                                text = "Models",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                    MicGateAction.NONE -> Unit
+                                }
+                            }
+                        }
                     }
 
                     PulsingVoiceOrb(
                         isListening = uiState.isListening,
+                        enabled = featureGates.isMicEnabled,
                         onClick = onMicOrbClick
                     )
 
                     Text(
-                        text = if (uiState.isListening) {
-                            "እያዳመጠ ነው... / Listening..."
-                        } else {
-                            "ለመናገር ይጫኑ / Tap to Speak"
+                        text = when {
+                            !featureGates.isMicEnabled -> "ድምፅ ተቆልፏል / Voice Gated"
+                            uiState.isListening -> "እያዳመጠ ነው... / Listening..."
+                            else -> "ለመናገር ይጫኑ / Tap to Speak"
                         },
                         style = MaterialTheme.typography.headlineSmall.forBilingualText("ለመናገር"),
-                        color = MaterialTheme.colorScheme.onSurface,
+                        color = if (featureGates.isMicEnabled) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                         textAlign = TextAlign.Center
                     )
 
@@ -578,6 +777,7 @@ fun VoiceHubScreen(
                 containerHeightPx = containerHeightPx,
                 edgeMarginPx = edgeMarginPx,
                 bottomReservePx = dockedReservePx,
+                isMicEnabled = featureGates.isMicEnabled,
                 onTapToSpeak = onMicOrbClick,
                 onDismiss = onHideOverlayPreview
             )
@@ -591,6 +791,7 @@ private fun DraggableOverlayBubble(
     containerHeightPx: Float,
     edgeMarginPx: Float,
     bottomReservePx: Float,
+    isMicEnabled: Boolean,
     onTapToSpeak: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -666,7 +867,8 @@ private fun DraggableOverlayBubble(
                 Row(
                     modifier = Modifier
                         .clip(CircleShape)
-                        .clickable { onTapToSpeak() }
+                        .alpha(if (isMicEnabled) 1f else 0.55f)
+                        .clickable(enabled = isMicEnabled) { onTapToSpeak() }
                         .padding(vertical = 4.dp, horizontal = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -718,6 +920,7 @@ private fun DraggableOverlayBubble(
 @Composable
 private fun PulsingVoiceOrb(
     isListening: Boolean,
+    enabled: Boolean = true,
     onClick: () -> Unit
 ) {
     val infinite = rememberInfiniteTransition(label = "orbPulse")
@@ -741,10 +944,12 @@ private fun PulsingVoiceOrb(
     )
 
     Box(
-        modifier = Modifier.size(136.dp),
+        modifier = Modifier
+            .size(136.dp)
+            .alpha(if (enabled) 1f else 0.45f),
         contentAlignment = Alignment.Center
     ) {
-        if (isListening) {
+        if (isListening && enabled) {
             Box(
                 modifier = Modifier
                     .size(112.dp)
@@ -756,22 +961,35 @@ private fun PulsingVoiceOrb(
         }
         Surface(
             shape = CircleShape,
-            color = MaterialTheme.colorScheme.primaryContainer,
+            color = if (enabled) {
+                MaterialTheme.colorScheme.primaryContainer
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerHighest
+            },
             border = BorderStroke(
                 2.dp,
-                if (isListening) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
+                when {
+                    !enabled -> MaterialTheme.colorScheme.outlineVariant
+                    isListening -> MaterialTheme.colorScheme.secondary
+                    else -> MaterialTheme.colorScheme.primary
+                }
             ),
             modifier = Modifier
                 .size(112.dp)
                 .clip(CircleShape)
-                .clickable { onClick() }
+                .clickable(enabled = enabled) { onClick() }
                 .testTag("btn_voice_orb")
         ) {
             Box(contentAlignment = Alignment.Center) {
-                if (isListening) {
-                    AnimatedWaveformBars()
-                } else {
-                    Icon(
+                when {
+                    !enabled -> Icon(
+                        imageVector = Icons.Filled.MicOff,
+                        contentDescription = "Microphone gated",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(38.dp)
+                    )
+                    isListening -> AnimatedWaveformBars()
+                    else -> Icon(
                         imageVector = Icons.Filled.Mic,
                         contentDescription = "Tap to Speak",
                         tint = MaterialTheme.colorScheme.primary,

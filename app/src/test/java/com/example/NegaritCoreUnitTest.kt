@@ -5,8 +5,14 @@ import com.example.engine.EthiopianTimeConverter
 import com.example.engine.ManifestValidationResult
 import com.example.engine.ModelManifestValidator
 import com.example.engine.PcmRingBuffer
+import com.example.engine.SttSource
+import com.example.engine.TtsAvailabilityStatus
 import com.example.engine.parseRetryAfterSeconds
 import com.example.model.ActionPlan
+import com.example.model.AppLanguage
+import com.example.model.DownloadState
+import com.example.model.FeatureGateCalculator
+import com.example.model.MicGateAction
 import com.example.model.SafetyPolicy
 import com.example.model.UserPreferences
 import org.junit.Assert.assertArrayEquals
@@ -183,5 +189,191 @@ class NegaritCoreUnitTest {
 
         ring.clear()
         assertEquals(0, ring.snapshot().size)
+    }
+
+    // ---- 7. FeatureGateCalculator (All 6 Interrelated Gates) ----
+
+    @Test
+    fun featureGates_demoModeUsesSimulatedSttAndNeverPretendsNative() {
+        val gate = FeatureGateCalculator.compute(
+            preferences = UserPreferences(selectedLanguage = AppLanguage.AMHARIC),
+            modelStates = emptyMap(),
+            hasMicPermission = false,
+            hasOverlayPermission = false,
+            simulatedDemoMode = true,
+            isNativeAsrLoaded = false,
+            isSystemSttAvailable = true,
+            ttsStatus = TtsAvailabilityStatus.MISSING_VOICE_PACK,
+            ttsStatusDetail = "No Amharic voice installed on device"
+        )
+        assertTrue(gate.isMicEnabled)
+        assertEquals(SttSource.SIMULATED, gate.activeSttSource)
+        assertNull(gate.micGateReason)
+        assertEquals(MicGateAction.NONE, gate.micGateAction)
+        assertFalse(gate.canStartOverlay)
+        assertNotNull(gate.overlayGateReason)
+        assertFalse(gate.isSlmReady)
+        assertEquals("Locked — Download Gemma in Models", gate.slmGateBadge)
+        assertEquals(TtsAvailabilityStatus.MISSING_VOICE_PACK, gate.ttsStatus)
+    }
+
+    @Test
+    fun featureGates_liveModeGatesMissingMicAndModelsProperly() {
+        val basePrefs = UserPreferences(selectedLanguage = AppLanguage.AMHARIC)
+
+        // Missing RECORD_AUDIO permission hard-locks live mic
+        val noMic = FeatureGateCalculator.compute(
+            preferences = basePrefs,
+            modelStates = emptyMap(),
+            hasMicPermission = false,
+            hasOverlayPermission = true,
+            simulatedDemoMode = false,
+            isNativeAsrLoaded = false,
+            isSystemSttAvailable = true,
+            ttsStatus = TtsAvailabilityStatus.READY,
+            ttsStatusDetail = "Ready"
+        )
+        assertFalse(noMic.isMicEnabled)
+        assertEquals(MicGateAction.GRANT_MIC_PERMISSION, noMic.micGateAction)
+        assertTrue(noMic.canStartOverlay)
+
+        // Mic granted, no native .so or model, System STT available -> explicit System STT badge + Go to Models CTA
+        val systemFallback = FeatureGateCalculator.compute(
+            preferences = basePrefs,
+            modelStates = emptyMap(),
+            hasMicPermission = true,
+            hasOverlayPermission = true,
+            simulatedDemoMode = false,
+            isNativeAsrLoaded = false,
+            isSystemSttAvailable = true,
+            ttsStatus = TtsAvailabilityStatus.READY,
+            ttsStatusDetail = "Ready"
+        )
+        assertTrue(systemFallback.isMicEnabled)
+        assertTrue(systemFallback.isOfflineTinyAsrLocked)
+        assertTrue(systemFallback.canUseSystemSttFallback)
+        assertEquals(SttSource.SYSTEM_STT, systemFallback.activeSttSource)
+        assertEquals(MicGateAction.GO_TO_MODELS, systemFallback.micGateAction)
+
+        // Mic granted, no model, System STT unavailable -> hard-disabled mic with GO_TO_MODELS
+        val hardLocked = FeatureGateCalculator.compute(
+            preferences = basePrefs,
+            modelStates = emptyMap(),
+            hasMicPermission = true,
+            hasOverlayPermission = false,
+            simulatedDemoMode = false,
+            isNativeAsrLoaded = false,
+            isSystemSttAvailable = false,
+            ttsStatus = TtsAvailabilityStatus.DISABLED,
+            ttsStatusDetail = "Disabled"
+        )
+        assertFalse(hardLocked.isMicEnabled)
+        assertEquals(MicGateAction.GO_TO_MODELS, hardLocked.micGateAction)
+
+        // Native ASR loaded + verified non-simulated model -> TinyASR ready
+        val nativeReady = FeatureGateCalculator.compute(
+            preferences = basePrefs,
+            modelStates = mapOf(
+                "amharic_tiny_asr_int4" to DownloadState.Ready(
+                    localPath = "/data/files/models/amharic_tiny_asr_int4.bin",
+                    sha256Short = "abcdef12",
+                    sha256Verified = true,
+                    isSimulated = false
+                )
+            ),
+            hasMicPermission = true,
+            hasOverlayPermission = true,
+            simulatedDemoMode = false,
+            isNativeAsrLoaded = true,
+            isSystemSttAvailable = true,
+            ttsStatus = TtsAvailabilityStatus.READY,
+            ttsStatusDetail = "Ready"
+        )
+        assertTrue(nativeReady.isMicEnabled)
+        assertFalse(nativeReady.isOfflineTinyAsrLocked)
+        assertEquals(SttSource.NATIVE_TINY_ASR, nativeReady.activeSttSource)
+        assertNull(nativeReady.micGateReason)
+    }
+
+    @Test
+    fun featureGates_comingSoonLanguagesWarnAndGateLiveStt() {
+        val oromoGate = FeatureGateCalculator.compute(
+            preferences = UserPreferences(selectedLanguage = AppLanguage.AFAAN_OROMO),
+            modelStates = emptyMap(),
+            hasMicPermission = true,
+            hasOverlayPermission = true,
+            simulatedDemoMode = true,
+            isNativeAsrLoaded = false,
+            isSystemSttAvailable = true,
+            ttsStatus = TtsAvailabilityStatus.MISSING_VOICE_PACK,
+            ttsStatusDetail = "Missing"
+        )
+        assertFalse(oromoGate.isMicEnabled)
+        assertNotNull(oromoGate.languageWarning)
+        assertTrue(oromoGate.languageWarning!!.contains("Afaan Oromo"))
+        assertEquals(MicGateAction.GO_TO_MODELS, oromoGate.micGateAction)
+
+        val tigrignaGate = FeatureGateCalculator.compute(
+            preferences = UserPreferences(selectedLanguage = AppLanguage.TIGRIGNA),
+            modelStates = emptyMap(),
+            hasMicPermission = true,
+            hasOverlayPermission = true,
+            simulatedDemoMode = false,
+            isNativeAsrLoaded = false,
+            isSystemSttAvailable = true,
+            ttsStatus = TtsAvailabilityStatus.MISSING_VOICE_PACK,
+            ttsStatusDetail = "Missing"
+        )
+        assertFalse(tigrignaGate.isMicEnabled)
+        assertNotNull(tigrignaGate.languageWarning)
+        assertTrue(tigrignaGate.languageWarning!!.contains("Tigrigna"))
+    }
+
+    @Test
+    fun featureGates_slmUnlocksForGemma270mOr1bAndMirrorsBankingSafety() {
+        val gemma270m = FeatureGateCalculator.compute(
+            preferences = UserPreferences(blockBankingAppsEnabled = true),
+            modelStates = mapOf(
+                "gemma_3_270m_compact" to DownloadState.Ready(
+                    localPath = "/data/files/models/gemma_3_270m_compact.task",
+                    sha256Short = "11112222",
+                    sha256Verified = true,
+                    isSimulated = false
+                )
+            ),
+            hasMicPermission = true,
+            hasOverlayPermission = true,
+            simulatedDemoMode = false,
+            isNativeAsrLoaded = false,
+            isSystemSttAvailable = true,
+            ttsStatus = TtsAvailabilityStatus.READY,
+            ttsStatusDetail = "Ready"
+        )
+        assertTrue(gemma270m.isSlmReady)
+        assertEquals("Gemma 3 270M Compact", gemma270m.activeSlmName)
+        assertEquals("Tier 2 Ready • Gemma 3 270M Compact", gemma270m.slmGateBadge)
+        assertTrue(gemma270m.isBankingSafetyEnabled)
+
+        val gemma1b = FeatureGateCalculator.compute(
+            preferences = UserPreferences(blockBankingAppsEnabled = false),
+            modelStates = mapOf(
+                "gemma_3_1b_it_litert" to DownloadState.Ready(
+                    localPath = "/data/files/models/gemma_3_1b_it_litert.task",
+                    sha256Short = "33334444",
+                    sha256Verified = true,
+                    isSimulated = false
+                )
+            ),
+            hasMicPermission = true,
+            hasOverlayPermission = true,
+            simulatedDemoMode = false,
+            isNativeAsrLoaded = false,
+            isSystemSttAvailable = true,
+            ttsStatus = TtsAvailabilityStatus.READY,
+            ttsStatusDetail = "Ready"
+        )
+        assertTrue(gemma1b.isSlmReady)
+        assertEquals("Gemma 3 1B-IT", gemma1b.activeSlmName)
+        assertFalse(gemma1b.isBankingSafetyEnabled)
     }
 }

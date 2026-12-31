@@ -43,7 +43,8 @@ sealed interface DownloadState {
         val speedMbps: Double,
         val rangeSupported: Boolean,
         val httpStatus: Int = 206,
-        val isSimulated: Boolean = false
+        val isSimulated: Boolean = false,
+        val etaSeconds: Long? = null
     ) : DownloadState
     data class Verifying(val totalBytes: Long, val isSimulated: Boolean = false) : DownloadState
     data class Failed(
