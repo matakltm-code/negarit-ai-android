@@ -103,6 +103,8 @@ fun ModelManagerScreen(
     onTestSlm: (String) -> Unit,
     onToggleModelDownload: (String) -> Unit,
     onCancelModelDownload: (String) -> Unit,
+    onKeepExistingModel: (String) -> Unit,
+    onUpdateModelToLatest: (String) -> Unit,
     onDeleteModel: (String) -> Unit,
     onReverifyModel: (String) -> Unit,
     onSaveCustomUrl: (String, String) -> Unit,
@@ -335,6 +337,8 @@ fun ModelManagerScreen(
                         onTestClick = onRunAsrTest,
                         onDownloadOrPause = { onToggleModelDownload(asrEntry.id) },
                         onCancel = { onCancelModelDownload(asrEntry.id) },
+                        onKeepExisting = { onKeepExistingModel(asrEntry.id) },
+                        onUpdateModel = { onUpdateModelToLatest(asrEntry.id) },
                         onDelete = { onDeleteModel(asrEntry.id) },
                         onReverify = { onReverifyModel(asrEntry.id) },
                         onEditUrl = { editingUrlEntry = asrEntry }
@@ -404,6 +408,8 @@ fun ModelManagerScreen(
                         onTestClick = { onTestSlm(entry.id) },
                         onDownloadOrPause = { onToggleModelDownload(entry.id) },
                         onCancel = { onCancelModelDownload(entry.id) },
+                        onKeepExisting = { onKeepExistingModel(entry.id) },
+                        onUpdateModel = { onUpdateModelToLatest(entry.id) },
                         onDelete = { onDeleteModel(entry.id) },
                         onReverify = { onReverifyModel(entry.id) },
                         onEditUrl = { editingUrlEntry = entry }
@@ -723,6 +729,8 @@ private fun ModelPackCard(
     primaryTestTag: String,
     onDownloadOrPause: () -> Unit,
     onCancel: () -> Unit,
+    onKeepExisting: () -> Unit,
+    onUpdateModel: () -> Unit,
     onDelete: () -> Unit,
     onReverify: () -> Unit,
     onEditUrl: () -> Unit,
@@ -782,11 +790,14 @@ private fun ModelPackCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+                val hasUpdateAvailable = state is DownloadState.Ready && state.updateAvailableForSha256 != null
                 StatusPill(
                     text = when (state) {
                         is DownloadState.Ready -> when {
                             state.isSimulated -> "Ready (Demo)"
-                            state.sha256Verified -> "SHA-256 Verified"
+                            hasUpdateAvailable -> "Update Available"
+                            state.reusedAfterUpdate -> "Reused After Update"
+                            state.sha256Verified -> "Verified on Disk"
                             else -> "Ready • Hash Saved"
                         }
                         is DownloadState.Verifying -> "Verifying..."
@@ -796,19 +807,31 @@ private fun ModelPackCard(
                         DownloadState.Idle -> "Not Downloaded"
                     },
                     containerColor = when (state) {
-                        is DownloadState.Ready -> MaterialTheme.colorScheme.primaryContainer
+                        is DownloadState.Ready -> if (hasUpdateAvailable) {
+                            MaterialTheme.colorScheme.secondaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.primaryContainer
+                        }
                         is DownloadState.Failed -> MaterialTheme.colorScheme.errorContainer
                         is DownloadState.Downloading -> MaterialTheme.colorScheme.secondaryContainer
                         else -> MaterialTheme.colorScheme.surfaceContainerHigh
                     },
                     contentColor = when (state) {
-                        is DownloadState.Ready -> MaterialTheme.colorScheme.onPrimaryContainer
+                        is DownloadState.Ready -> if (hasUpdateAvailable) {
+                            MaterialTheme.colorScheme.onSecondaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        }
                         is DownloadState.Failed -> MaterialTheme.colorScheme.onErrorContainer
                         is DownloadState.Downloading -> MaterialTheme.colorScheme.onSecondaryContainer
                         else -> MaterialTheme.colorScheme.onSurfaceVariant
                     },
                     borderColor = when (state) {
-                        is DownloadState.Ready -> MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
+                        is DownloadState.Ready -> if (hasUpdateAvailable) {
+                            MaterialTheme.colorScheme.secondary.copy(alpha = 0.6f)
+                        } else {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
+                        }
                         is DownloadState.Failed -> MaterialTheme.colorScheme.error.copy(alpha = 0.5f)
                         else -> MaterialTheme.colorScheme.outlineVariant
                     },
@@ -869,6 +892,50 @@ private fun ModelPackCard(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(start = 8.dp)
                     )
+                }
+            }
+
+            if (state is DownloadState.Ready && state.updateAvailableForSha256 != null) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f))
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "A newer catalog version (${state.updateAvailableForSha256.take(8)}…) is available. Your verified local model stays active until you choose.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = onKeepExisting,
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("btn_keep_${entry.id}")
+                            ) {
+                                Text("Keep Existing", style = MaterialTheme.typography.labelLarge)
+                            }
+                            Button(
+                                onClick = onUpdateModel,
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("btn_update_${entry.id}")
+                            ) {
+                                Text("Update", style = MaterialTheme.typography.labelLarge)
+                            }
+                        }
+                    }
                 }
             }
 

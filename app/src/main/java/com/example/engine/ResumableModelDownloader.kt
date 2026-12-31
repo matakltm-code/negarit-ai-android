@@ -290,13 +290,18 @@ object ModelDownloadJobScheduler {
 /**
  * Production-ready resumable downloader using OkHttp.
  * - Enforces HTTPS-only URLs, Wi-Fi-only/unmetered transport, and storage-low reserve checks
- * - Writes to `filesDir/models/<id>.part`
+ * - Stores files durably under `filesDir/negarit_models/` (never `cacheDir`):
+ *   - `downloads/<id>.part` (resumable HTTP Range temp file)
+ *   - `<id>/model.bin` + `<id>/manifest.json` (verified model & integrity manifest)
+ *   - `registry.json` (schema-versioned update-safe registry)
  * - Sends HTTP `Range: bytes=<offset>-` (`206 Partial Content` resume, graceful fallback to `200 OK`)
  * - Honors `Retry-After` on HTTP `429`/`503` and recovers cleanly from `416 Range Not Satisfiable`
- * - Runs `ModelManifestValidator` (existence, size, SHA-256) before atomically renaming `<id>.part` -> `<id>.bin`
+ * - Runs `ModelManifestValidator` (existence, size, SHA-256) before atomically renaming `<id>.part` -> `<id>/model.bin`
  */
 class ResumableModelDownloader(
     private val context: Context,
+    val layout: ModelStorageLayout = ModelStorageLayout(context.filesDir),
+    val registryMigrator: ModelRegistryMigrator = ModelRegistryMigrator(layout),
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
@@ -304,14 +309,18 @@ class ResumableModelDownloader(
 ) {
     val constraintGuard: NetworkConstraintGuard = NetworkConstraintGuard(context)
 
-    private val modelsDir: File
-        get() = File(context.filesDir, "models").apply { if (!exists()) mkdirs() }
+    fun partFile(modelId: String): File {
+        layout.ensureDirectories()
+        return layout.partFile(modelId)
+    }
 
-    private fun safeId(modelId: String): String =
-        modelId.replace(Regex("[^a-zA-Z0-9_.-]"), "_")
+    fun finalFile(modelId: String): File {
+        val dir = layout.modelDir(modelId)
+        if (!dir.exists()) dir.mkdirs()
+        return layout.modelFile(modelId)
+    }
 
-    fun partFile(modelId: String): File = File(modelsDir, "${safeId(modelId)}.part")
-    fun finalFile(modelId: String): File = File(modelsDir, "${safeId(modelId)}.bin")
+    fun manifestFile(modelId: String): File = layout.manifestFile(modelId)
 
     fun isOnWifi(): Boolean = constraintGuard.isOnWifi()
 
@@ -321,9 +330,11 @@ class ResumableModelDownloader(
         wifiOnly: Boolean,
         isCancelled: () -> Boolean,
         isPaused: () -> Boolean = { false },
+        forceUpdate: Boolean = false,
         onCallCreated: ((Call) -> Unit)? = null,
         onState: (DownloadState) -> Unit
     ): DownloadState = withContext(Dispatchers.IO) {
+        layout.ensureDirectories()
         val part = partFile(entry.id)
         val existingBytes = if (part.exists()) part.length() else 0L
         val effectiveUrl = overrideUrl?.trim()?.takeIf { it.isNotEmpty() } ?: entry.downloadUrl
@@ -338,7 +349,7 @@ class ResumableModelDownloader(
 
         val target = finalFile(entry.id)
         val hasPinnedHash = entry.sha256Hex.length == 64 && overrideUrl.isNullOrBlank()
-        if (target.exists() && target.length() > 0L) {
+        if (!forceUpdate && target.exists() && target.length() > 0L) {
             val validation = ModelManifestValidator.validate(
                 file = target,
                 expectedSizeBytes = if (hasPinnedHash) entry.sizeBytes else 0L,
@@ -346,11 +357,14 @@ class ResumableModelDownloader(
                 requirePinnedHash = false
             )
             if (validation is ManifestValidationResult.Valid) {
+                registryMigrator.writeManifest(entry, validation.sha256Hex, validation.sizeBytes)
                 return@withContext DownloadState.Ready(
                     localPath = target.absolutePath,
                     sha256Verified = true,
                     isSimulated = false,
-                    sha256Short = validation.sha256Hex.take(12)
+                    sha256Short = validation.sha256Hex.take(12),
+                    fullSha256Hex = validation.sha256Hex,
+                    sizeBytes = validation.sizeBytes
                 ).also(onState)
             }
         }
@@ -547,20 +561,26 @@ class ResumableModelDownloader(
         return when (validation) {
             is ManifestValidationResult.Valid -> {
                 moveAtomically(part, target)
+                registryMigrator.writeManifest(entry, validation.sha256Hex, validation.sizeBytes)
                 DownloadState.Ready(
                     localPath = target.absolutePath,
                     sha256Verified = true,
                     isSimulated = false,
-                    sha256Short = validation.sha256Hex.take(12)
+                    sha256Short = validation.sha256Hex.take(12),
+                    fullSha256Hex = validation.sha256Hex,
+                    sizeBytes = validation.sizeBytes
                 ).also(onState)
             }
             is ManifestValidationResult.UnpinnedValid -> {
                 moveAtomically(part, target)
+                registryMigrator.writeManifest(entry, validation.sha256Hex, validation.sizeBytes)
                 DownloadState.Ready(
                     localPath = target.absolutePath,
                     sha256Verified = false,
                     isSimulated = false,
-                    sha256Short = validation.sha256Hex.take(12)
+                    sha256Short = validation.sha256Hex.take(12),
+                    fullSha256Hex = validation.sha256Hex,
+                    sizeBytes = validation.sizeBytes
                 ).also(onState)
             }
             is ManifestValidationResult.HashMismatch -> {
@@ -590,6 +610,7 @@ class ResumableModelDownloader(
     }
 
     private fun moveAtomically(part: File, target: File) {
+        target.parentFile?.let { if (!it.exists()) it.mkdirs() }
         if (target.exists()) target.delete()
         if (!part.renameTo(target)) {
             part.copyTo(target, overwrite = true)
@@ -597,10 +618,22 @@ class ResumableModelDownloader(
         }
     }
 
+    /** Deletes only the active `.part` file, preserving any already-verified `model.bin` on disk. */
+    fun cancelDownload(modelId: String): Boolean {
+        val deletedPart = layout.partFile(modelId).let { if (it.exists()) it.delete() else true }
+        val deletedLegacyPart = layout.legacyPartFile(modelId).let { if (it.exists()) it.delete() else true }
+        return deletedPart && deletedLegacyPart
+    }
+
     fun deleteModel(modelId: String): Boolean {
-        val deletedPart = partFile(modelId).let { if (it.exists()) it.delete() else true }
-        val deletedFinal = finalFile(modelId).let { if (it.exists()) it.delete() else true }
-        return deletedPart && deletedFinal
+        val deletedPart = cancelDownload(modelId)
+        val deletedManifest = layout.manifestFile(modelId).let { if (it.exists()) it.delete() else true }
+        val deletedFinal = layout.modelFile(modelId).let { if (it.exists()) it.delete() else true }
+        val deletedLegacyBin = layout.legacyBinFile(modelId).let { if (it.exists()) it.delete() else true }
+        layout.modelDir(modelId).let { dir ->
+            if (dir.exists() && dir.listFiles().isNullOrEmpty()) dir.delete()
+        }
+        return deletedPart && deletedManifest && deletedFinal && deletedLegacyBin
     }
 
     fun inspectLocalState(entry: ModelCatalogEntry): DownloadState? {
@@ -667,7 +700,7 @@ class ResumableModelDownloader(
     }
 
     fun computeDirectoryFootprintBytes(): Long {
-        return modelsDir.listFiles()?.sumOf { it.length() } ?: 0L
+        return layout.computeFootprintBytes()
     }
 
     fun availableStorageBytes(): Long {

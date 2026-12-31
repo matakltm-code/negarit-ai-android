@@ -1,6 +1,8 @@
 package com.example
 
 import android.app.Application
+import android.content.pm.PackageManager
+import android.os.Build
 import com.example.data.local.HistoryRepository
 import com.example.data.local.NegaritDatabase
 import com.example.data.local.NegaritPreferencesRepository
@@ -10,13 +12,25 @@ import com.example.engine.AsrEngine
 import com.example.engine.AudioCaptureManager
 import com.example.engine.ExecutionOutcome
 import com.example.engine.LocalRuleSlmPlanner
+import com.example.engine.ModelReconciliationReport
+import com.example.engine.ModelRegistryEntry
+import com.example.engine.ModelRegistryMigrator
+import com.example.engine.ModelStorageLayout
+import com.example.engine.NegaritModelCatalog
 import com.example.engine.ResumableModelDownloader
 import com.example.engine.SimulatedTinyAsrEngine
 import com.example.engine.SlmPlanner
 import com.example.engine.TtsFeedbackManager
 import com.example.service.NegaritOverlayService
 import com.example.service.NegaritVoiceService
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class AppContainer(private val application: Application) {
     val appContext: Application = application
@@ -26,7 +40,13 @@ class AppContainer(private val application: Application) {
         noteDao = database.localNoteDao()
     )
     val preferencesRepository: NegaritPreferencesRepository = NegaritPreferencesRepository(application)
-    val downloader: ResumableModelDownloader = ResumableModelDownloader(application)
+    val modelLayout: ModelStorageLayout = ModelStorageLayout(application.filesDir)
+    val modelRegistryMigrator: ModelRegistryMigrator = ModelRegistryMigrator(modelLayout)
+    val downloader: ResumableModelDownloader = ResumableModelDownloader(
+        context = application,
+        layout = modelLayout,
+        registryMigrator = modelRegistryMigrator
+    )
     val audioCaptureManager: AudioCaptureManager = AudioCaptureManager(application)
     val asrEngine: AsrEngine = SimulatedTinyAsrEngine()
     val asrController: AsrController = AsrController(
@@ -40,6 +60,61 @@ class AppContainer(private val application: Application) {
 
     val isVoiceServiceRunning: StateFlow<Boolean> = NegaritVoiceService.isRunning
 
+    private val _reconciliationReport = MutableStateFlow<ModelReconciliationReport?>(null)
+    val reconciliationReport: StateFlow<ModelReconciliationReport?> = _reconciliationReport.asStateFlow()
+
+    fun currentAppVersionCode(): Long {
+        return runCatching {
+            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                application.packageManager.getPackageInfo(
+                    application.packageName,
+                    PackageManager.PackageInfoFlags.of(0)
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                application.packageManager.getPackageInfo(application.packageName, 0)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) info.longVersionCode else {
+                @Suppress("DEPRECATION")
+                info.versionCode.toLong()
+            }
+        }.getOrDefault(1L)
+    }
+
+    /**
+     * Reconciles `filesDir/negarit_models/registry.json` against actual files on disk
+     * without ever deleting or resetting downloaded models or paused `.part` downloads.
+     */
+    suspend fun reconcileModelRegistry(trigger: String): ModelReconciliationReport =
+        withContext(Dispatchers.IO) {
+            val simulatedDemo = runCatching { preferencesRepository.getSimulatedDemoModels() }.getOrDefault(true)
+            val legacyDataStore = runCatching { preferencesRepository.loadModelRecords() }
+                .getOrDefault(emptyMap())
+                .mapValues { (id, rec) ->
+                    ModelRegistryEntry(
+                        modelId = id,
+                        status = rec.status,
+                        localPath = rec.localPath,
+                        sha256Short = rec.sha256Short,
+                        downloadedBytes = rec.downloadedBytes,
+                        totalBytes = rec.totalBytes,
+                        sha256Verified = rec.sha256Verified,
+                        isSimulated = rec.isSimulated,
+                        errorMessage = rec.errorMessage,
+                        customUrl = rec.customUrl
+                    )
+                }
+            val report = modelRegistryMigrator.reconcile(
+                catalog = NegaritModelCatalog.entries,
+                currentAppVersionCode = currentAppVersionCode(),
+                trigger = trigger,
+                simulatedDemoMode = simulatedDemo,
+                fallbackLegacyRecords = legacyDataStore
+            )
+            _reconciliationReport.value = report
+            report
+        }
+
     fun startVoiceService(): Boolean = NegaritVoiceService.start(application)
 
     fun stopVoiceService() {
@@ -52,12 +127,18 @@ class AppContainer(private val application: Application) {
 }
 
 class NegaritApplication : Application() {
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     lateinit var container: AppContainer
         private set
 
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
+        // Reconcile existing models on disk non-destructively at startup.
+        appScope.launch {
+            container.reconcileModelRegistry(ModelRegistryMigrator.TRIGGER_STARTUP)
+        }
     }
 
     override fun onTerminate() {
@@ -68,4 +149,3 @@ class NegaritApplication : Application() {
         super.onTerminate()
     }
 }
-

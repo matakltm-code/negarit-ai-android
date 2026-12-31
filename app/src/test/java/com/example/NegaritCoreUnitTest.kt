@@ -3,8 +3,14 @@ package com.example
 import com.example.engine.DeterministicPlanner
 import com.example.engine.EthiopianTimeConverter
 import com.example.engine.ManifestValidationResult
+import com.example.engine.ModelManifest
 import com.example.engine.ModelManifestValidator
+import com.example.engine.ModelRegistryEntry
+import com.example.engine.ModelRegistryMigrator
+import com.example.engine.ModelRegistrySnapshot
+import com.example.engine.ModelStorageLayout
 import com.example.engine.PcmRingBuffer
+import com.example.engine.RegistryJsonCodec
 import com.example.engine.SttSource
 import com.example.engine.TtsAvailabilityStatus
 import com.example.engine.parseRetryAfterSeconds
@@ -13,6 +19,8 @@ import com.example.model.AppLanguage
 import com.example.model.DownloadState
 import com.example.model.FeatureGateCalculator
 import com.example.model.MicGateAction
+import com.example.model.ModelCatalogEntry
+import com.example.model.ModelKind
 import com.example.model.SafetyPolicy
 import com.example.model.UserPreferences
 import org.junit.Assert.assertArrayEquals
@@ -375,5 +383,262 @@ class NegaritCoreUnitTest {
         assertTrue(gemma1b.isSlmReady)
         assertEquals("Gemma 3 1B-IT", gemma1b.activeSlmName)
         assertFalse(gemma1b.isBankingSafetyEnabled)
+    }
+
+    // ---- 8. Update-Safe Model Storage & Registry Reconciliation ----
+
+    @Test
+    fun registryJsonCodec_roundTripsSnapshotAndManifest() {
+        val snapshot = ModelRegistrySnapshot(
+            schemaVersion = ModelStorageLayout.CURRENT_SCHEMA_VERSION,
+            lastAppVersionCode = 12L,
+            lastReconciledAtMs = 1_700_000_000_000L,
+            lastReconcileTrigger = ModelRegistryMigrator.TRIGGER_PACKAGE_REPLACED,
+            lastReconcileSummary = "1 verified on disk • \"reused\"\nline2",
+            totalReusedBytes = 4096L,
+            models = mapOf(
+                "amharic_tiny_asr_int4" to ModelRegistryEntry(
+                    modelId = "amharic_tiny_asr_int4",
+                    status = "ready",
+                    localPath = "/files/negarit_models/amharic_tiny_asr_int4/model.bin",
+                    sha256Hex = "a".repeat(64),
+                    sha256Short = "aaaaaaaaaaaa",
+                    sizeBytes = 4096L,
+                    downloadedBytes = 4096L,
+                    totalBytes = 4096L,
+                    sha256Verified = true,
+                    isSimulated = false,
+                    reusedAfterUpdate = true,
+                    updateAvailableForSha256 = "b".repeat(64),
+                    keptExistingForSha256 = "",
+                    customUrl = "https://example.com/model.bin",
+                    errorMessage = "",
+                    updatedAtMs = 1_700_000_000_000L
+                )
+            )
+        )
+
+        val encoded = RegistryJsonCodec.encodeRegistry(snapshot)
+        val decoded = RegistryJsonCodec.decodeRegistry(encoded)
+        assertNotNull(decoded)
+        assertEquals(snapshot, decoded)
+
+        val manifest = ModelManifest(
+            modelId = "gemma_3_270m_compact",
+            sha256Hex = "c".repeat(64),
+            sizeBytes = 8192L,
+            catalogSha256Hex = "c".repeat(64),
+            formatTag = "LiteRT .task",
+            verifiedAtMs = 1_700_000_000_123L,
+            schemaVersion = ModelStorageLayout.CURRENT_SCHEMA_VERSION
+        )
+        val decodedManifest = RegistryJsonCodec.decodeManifest(RegistryJsonCodec.encodeManifest(manifest))
+        assertEquals(manifest, decodedManifest)
+    }
+
+    @Test
+    fun modelRegistryMigrator_migratesLegacyAndAdoptsUnindexedModel() {
+        val filesRoot = tempFolder.newFolder("files_legacy")
+        val layout = ModelStorageLayout(filesRoot)
+        val migrator = ModelRegistryMigrator(layout)
+
+        // Place legacy verified ASR model + legacy partial SLM download in filesDir/models/
+        layout.legacyModelsDir.mkdirs()
+        val legacyAsr = layout.legacyBinFile("amharic_tiny_asr_int4")
+        legacyAsr.writeBytes("amharic-asr-weights-v1".toByteArray())
+        val expectedAsrSize = legacyAsr.length()
+        val expectedAsrSha = ModelManifestValidator.computeSha256Hex(legacyAsr)!!.lowercase()
+
+        val legacySlmPart = layout.legacyPartFile("gemma_3_270m_compact")
+        legacySlmPart.writeBytes(ByteArray(1024) { 7 })
+
+        val catalog = listOf(
+            ModelCatalogEntry(
+                id = "amharic_tiny_asr_int4",
+                displayName = "Amharic TinyASR",
+                subtitle = "INT4",
+                languageLabel = "Amharic",
+                kind = ModelKind.ASR,
+                formatTag = "ONNX",
+                sizeBytes = expectedAsrSize,
+                downloadUrl = "https://example.com/asr.bin",
+                sha256Hex = expectedAsrSha
+            ),
+            ModelCatalogEntry(
+                id = "gemma_3_270m_compact",
+                displayName = "Gemma 3 270M Compact",
+                subtitle = "LiteRT",
+                languageLabel = "Multilingual",
+                kind = ModelKind.SLM,
+                formatTag = "LiteRT .task",
+                sizeBytes = 4096L,
+                downloadUrl = "https://example.com/gemma270m.task",
+                sha256Hex = ""
+            )
+        )
+
+        val report = migrator.reconcile(
+            catalog = catalog,
+            currentAppVersionCode = 2L,
+            trigger = ModelRegistryMigrator.TRIGGER_PACKAGE_REPLACED,
+            simulatedDemoMode = false
+        )
+
+        assertEquals(2, report.migratedLegacyCount)
+        assertEquals(1, report.preservedPartCount)
+        assertTrue(report.reusedModelIds.contains("amharic_tiny_asr_int4"))
+        assertEquals(expectedAsrSize, report.totalReusedBytes)
+
+        // New layout files exist and legacy files were moved
+        assertTrue(layout.modelFile("amharic_tiny_asr_int4").exists())
+        assertTrue(layout.manifestFile("amharic_tiny_asr_int4").exists())
+        assertFalse(legacyAsr.exists())
+        assertTrue(layout.partFile("gemma_3_270m_compact").exists())
+        assertEquals(1024L, layout.partFile("gemma_3_270m_compact").length())
+
+        val asrState = report.statesByModelId["amharic_tiny_asr_int4"]
+        assertTrue(asrState is DownloadState.Ready)
+        asrState as DownloadState.Ready
+        assertTrue(asrState.reusedAfterUpdate)
+        assertTrue(asrState.sha256Verified)
+        assertNull(asrState.updateAvailableForSha256)
+        assertEquals(expectedAsrSha, asrState.fullSha256Hex)
+
+        val slmState = report.statesByModelId["gemma_3_270m_compact"]
+        assertTrue(slmState is DownloadState.Paused)
+        assertEquals(1024L, (slmState as DownloadState.Paused).downloadedBytes)
+    }
+
+    @Test
+    fun modelRegistryMigrator_marksUpdateAvailableWithoutWipingAndRespectsKeepExisting() {
+        val filesRoot = tempFolder.newFolder("files_update_check")
+        val layout = ModelStorageLayout(filesRoot)
+        val migrator = ModelRegistryMigrator(layout)
+
+        val modelFile = layout.modelFile("gemma_3_270m_compact")
+        modelFile.parentFile!!.mkdirs()
+        modelFile.writeBytes("older-gemma-weights".toByteArray())
+        val oldSha = ModelManifestValidator.computeSha256Hex(modelFile)!!.lowercase()
+        val newCatalogSha = "f".repeat(64)
+
+        val catalog = listOf(
+            ModelCatalogEntry(
+                id = "gemma_3_270m_compact",
+                displayName = "Gemma 3 270M Compact",
+                subtitle = "LiteRT",
+                languageLabel = "Multilingual",
+                kind = ModelKind.SLM,
+                formatTag = "LiteRT .task",
+                sizeBytes = modelFile.length(),
+                downloadUrl = "https://example.com/gemma270m.task",
+                sha256Hex = newCatalogSha
+            )
+        )
+
+        val firstReport = migrator.reconcile(
+            catalog = catalog,
+            currentAppVersionCode = 5L,
+            trigger = ModelRegistryMigrator.TRIGGER_PACKAGE_REPLACED,
+            simulatedDemoMode = false
+        )
+
+        // Existing file is NOT deleted and remains Ready so Tier 2 SLM gate stays unlocked
+        assertTrue(modelFile.exists())
+        assertEquals(1, firstReport.updateAvailableCount)
+        val firstState = firstReport.statesByModelId["gemma_3_270m_compact"] as DownloadState.Ready
+        assertEquals(oldSha, firstState.fullSha256Hex)
+        assertEquals(newCatalogSha, firstState.updateAvailableForSha256)
+        assertTrue(firstState.reusedAfterUpdate)
+
+        val gateWithUpdate = FeatureGateCalculator.compute(
+            preferences = UserPreferences(),
+            modelStates = firstReport.statesByModelId,
+            hasMicPermission = true,
+            hasOverlayPermission = true,
+            simulatedDemoMode = false,
+            isNativeAsrLoaded = false,
+            isSystemSttAvailable = true,
+            ttsStatus = TtsAvailabilityStatus.READY,
+            ttsStatusDetail = "Ready"
+        )
+        assertTrue(gateWithUpdate.isSlmReady)
+
+        // User chooses Keep Existing -> clears Update Available banner on subsequent reconcile
+        migrator.markKeepExisting("gemma_3_270m_compact", newCatalogSha)
+        val secondReport = migrator.reconcile(
+            catalog = catalog,
+            currentAppVersionCode = 5L,
+            trigger = ModelRegistryMigrator.TRIGGER_STARTUP,
+            simulatedDemoMode = false
+        )
+        assertEquals(0, secondReport.updateAvailableCount)
+        val secondState = secondReport.statesByModelId["gemma_3_270m_compact"] as DownloadState.Ready
+        assertNull(secondState.updateAvailableForSha256)
+        assertTrue(modelFile.exists())
+    }
+
+    @Test
+    fun modelRegistryMigrator_upgradesOlderSchemaRegistryAndReusesModels() {
+        val filesRoot = tempFolder.newFolder("files_schema_upgrade")
+        val layout = ModelStorageLayout(filesRoot)
+        layout.ensureDirectories()
+        val migrator = ModelRegistryMigrator(layout)
+
+        val modelFile = layout.modelFile("amharic_tiny_asr_int4")
+        modelFile.parentFile!!.mkdirs()
+        modelFile.writeBytes("schema-v1-model-data".toByteArray())
+        val actualSha = ModelManifestValidator.computeSha256Hex(modelFile)!!.lowercase()
+
+        // Seed schemaVersion = 1 registry.json
+        val oldRegistry = """
+            {
+              "schemaVersion": 1,
+              "lastAppVersionCode": 1,
+              "models": {
+                "amharic_tiny_asr_int4": {
+                  "status": "ready",
+                  "localPath": "${modelFile.absolutePath.replace("\\", "\\\\")}",
+                  "sha256Hex": "$actualSha",
+                  "sha256Short": "${actualSha.take(12)}",
+                  "sizeBytes": ${modelFile.length()},
+                  "sha256Verified": true,
+                  "isSimulated": false,
+                  "reusedAfterUpdate": false
+                }
+              }
+            }
+        """.trimIndent()
+        layout.registryFile.writeText(oldRegistry)
+
+        val catalog = listOf(
+            ModelCatalogEntry(
+                id = "amharic_tiny_asr_int4",
+                displayName = "Amharic TinyASR",
+                subtitle = "INT4",
+                languageLabel = "Amharic",
+                kind = ModelKind.ASR,
+                formatTag = "ONNX",
+                sizeBytes = modelFile.length(),
+                downloadUrl = "https://example.com/asr.bin",
+                sha256Hex = actualSha
+            )
+        )
+
+        val report = migrator.reconcile(
+            catalog = catalog,
+            currentAppVersionCode = 2L,
+            trigger = ModelRegistryMigrator.TRIGGER_STARTUP,
+            simulatedDemoMode = false
+        )
+
+        assertEquals(ModelStorageLayout.CURRENT_SCHEMA_VERSION, report.schemaVersion)
+        assertTrue(report.reusedModelIds.contains("amharic_tiny_asr_int4"))
+        assertEquals(modelFile.length(), report.totalReusedBytes)
+        val upgraded = migrator.readRegistry()
+        assertEquals(ModelStorageLayout.CURRENT_SCHEMA_VERSION, upgraded.schemaVersion)
+        assertEquals(2L, upgraded.lastAppVersionCode)
+        val ready = report.statesByModelId["amharic_tiny_asr_int4"] as DownloadState.Ready
+        assertTrue(ready.reusedAfterUpdate)
+        assertTrue(ready.sha256Verified)
     }
 }

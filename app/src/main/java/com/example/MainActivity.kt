@@ -202,6 +202,8 @@ fun NegaritApp(viewModel: NegaritViewModel) {
                         onTestSlm = viewModel::testSlmModel,
                         onToggleModelDownload = viewModel::toggleModelDownload,
                         onCancelModelDownload = viewModel::cancelModelDownload,
+                        onKeepExistingModel = viewModel::keepExistingModel,
+                        onUpdateModelToLatest = viewModel::updateModelToLatest,
                         onDeleteModel = viewModel::deleteModel,
                         onReverifyModel = viewModel::reverifyModel,
                         onSaveCustomUrl = viewModel::updateCustomModelUrl,
@@ -230,6 +232,9 @@ fun NegaritApp(viewModel: NegaritViewModel) {
                     SettingsScreen(
                         preferences = preferences,
                         featureGates = featureGates,
+                        reusedModelBytes = modelState.reusedModelBytes,
+                        lastReconcileSummary = modelState.lastReconcileSummary,
+                        lastReconcileTrigger = modelState.lastReconcileTrigger,
                         onSelectLanguage = viewModel::setLanguage,
                         onSelectAccessibilityMode = viewModel::setAccessibilityMode,
                         onVadChanged = viewModel::setVadSensitivityDb,

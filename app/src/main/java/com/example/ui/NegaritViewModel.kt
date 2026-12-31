@@ -74,6 +74,10 @@ data class ModelManagerUiState(
     val isTestingAsr: Boolean = false,
     val modelFeedback: String? = null,
     val freeStorageLabel: String = "Checking...",
+    val reusedModelBytes: Long = 0L,
+    val lastReconcileSummary: String = "Reconciling...",
+    val lastReconcileTrigger: String = "APP_STARTUP",
+    val storageRootLabel: String = "filesDir/negarit_models/",
     val playgroundInput: String = "መልዕክት ለኤልሳ ላክ፡ ሰላም ነው",
     val playgroundOutputJson: String = """{ "intent": "SEND_SMS", "contact": "Elsa", "body": "ሰላም ነው", "tier": 1 }"""
 ) {
@@ -156,6 +160,13 @@ class NegaritViewModel(
             hydrateModelState()
         }
         viewModelScope.launch {
+            container.reconciliationReport.collect { report ->
+                if (report != null) {
+                    applyReconciliationReport(report)
+                }
+            }
+        }
+        viewModelScope.launch {
             preferences.collect { prefs ->
                 container.ttsManager.refreshState(prefs.selectedLanguage, prefs.voiceConfirmationEnabled)
             }
@@ -189,65 +200,34 @@ class NegaritViewModel(
 
     private suspend fun hydrateModelState() {
         val simulatedMode = container.preferencesRepository.getSimulatedDemoModels()
-        val persisted = container.preferencesRepository.loadModelRecords()
-        val customUrls = persisted.mapNotNull { (id, rec) ->
-            rec.customUrl.takeIf { it.isNotBlank() }?.let { id to it }
-        }.toMap()
+        val existingReport = container.reconciliationReport.value
+        val report = existingReport ?: container.reconcileModelRegistry(
+            com.example.engine.ModelRegistryMigrator.TRIGGER_STARTUP
+        )
+        _modelState.update { it.copy(simulatedDemoMode = simulatedMode) }
+        applyReconciliationReport(report, simulatedModeOverride = simulatedMode)
+    }
 
-        val resolvedStates = mutableMapOf<String, DownloadState>()
-        NegaritModelCatalog.entries.filter { it.isAvailable }.forEach { entry ->
-            val diskState = container.downloader.inspectLocalState(entry)
-            if (diskState != null) {
-                resolvedStates[entry.id] = diskState
-            } else {
-                val rec = persisted[entry.id]
-                resolvedStates[entry.id] = when (rec?.status) {
-                    "ready" -> {
-                        if (rec.isSimulated) {
-                            DownloadState.Ready(
-                                localPath = rec.localPath.ifBlank { "simulated/${entry.id}.bin" },
-                                sha256Verified = false,
-                                latencyMs = if (entry.id == "amharic_tiny_asr_int4") 38 else 115,
-                                isSimulated = true,
-                                sha256Short = rec.sha256Short.ifBlank { "demo-pack" }
-                            )
-                        } else {
-                            // Never mark a non-simulated model Ready if file is missing on disk.
-                            DownloadState.Idle
-                        }
-                    }
-                    "paused" -> DownloadState.Paused(
-                        downloadedBytes = rec.downloadedBytes.coerceIn(0L, entry.sizeBytes),
-                        totalBytes = rec.totalBytes.takeIf { it > 0L } ?: entry.sizeBytes,
-                        isSimulated = rec.isSimulated
-                    )
-                    "failed" -> DownloadState.Failed(
-                        message = rec.errorMessage.ifBlank { "Previous download failed" },
-                        downloadedBytes = rec.downloadedBytes,
-                        isSimulated = rec.isSimulated
-                    )
-                    else -> {
-                        if (entry.id == "amharic_tiny_asr_int4" && simulatedMode && rec == null) {
-                            DownloadState.Ready(
-                                localPath = "simulated/amharic_tiny_asr_int4.bin",
-                                sha256Verified = false,
-                                latencyMs = 38,
-                                isSimulated = true,
-                                sha256Short = "demo-pack"
-                            )
-                        } else {
-                            DownloadState.Idle
-                        }
-                    }
+    private fun applyReconciliationReport(
+        report: com.example.engine.ModelReconciliationReport,
+        simulatedModeOverride: Boolean? = null
+    ) {
+        _modelState.update { current ->
+            val mergedStates = current.states.toMutableMap()
+            report.statesByModelId.forEach { (id, state) ->
+                val existing = mergedStates[id]
+                // Never clobber an active in-progress download or verification spinner.
+                if (existing !is DownloadState.Downloading && existing !is DownloadState.Verifying) {
+                    mergedStates[id] = state
                 }
             }
-        }
-
-        _modelState.update {
-            it.copy(
-                simulatedDemoMode = simulatedMode,
-                customUrls = customUrls,
-                states = resolvedStates,
+            current.copy(
+                simulatedDemoMode = simulatedModeOverride ?: current.simulatedDemoMode,
+                customUrls = current.customUrls + report.customUrls,
+                states = mergedStates,
+                reusedModelBytes = report.totalReusedBytes,
+                lastReconcileSummary = report.summaryMessage,
+                lastReconcileTrigger = report.trigger,
                 freeStorageLabel = formatFreeStorage(container.downloader.availableStorageBytes())
             )
         }
@@ -926,6 +906,7 @@ class NegaritViewModel(
     fun updateCustomModelUrl(modelId: String, url: String) {
         val cleaned = url.trim()
         viewModelScope.launch {
+            container.modelRegistryMigrator.updateCustomUrl(modelId, cleaned)
             val existing = container.preferencesRepository.loadModelRecords()[modelId]
             container.preferencesRepository.saveModelRecord(
                 modelId,
@@ -1014,27 +995,68 @@ class NegaritViewModel(
         }
     }
 
-    /** Aborts the active OkHttp call/coroutine, deletes the `.part` file, resets bytes to 0, and returns the card to Idle. */
+    /** Aborts the active OkHttp call/coroutine and deletes only the `.part` file, preserving any verified `model.bin`. */
     fun cancelModelDownload(modelId: String) {
         cancelFlags[modelId]?.set(true)
         pauseFlags[modelId]?.set(false)
         activeCalls.remove(modelId)?.cancel()
         downloadJobs.remove(modelId)?.cancel()
         viewModelScope.launch {
-            container.downloader.deleteModel(modelId)
-            val preservedUrl = _modelState.value.customUrls[modelId].orEmpty()
-            container.preferencesRepository.removeModelRecord(modelId, preserveCustomUrl = preservedUrl)
+            container.downloader.cancelDownload(modelId)
+            val existingBin = container.modelLayout.modelFile(modelId)
+            if (existingBin.exists() && existingBin.length() > 0L) {
+                val report = container.reconcileModelRegistry(com.example.engine.ModelRegistryMigrator.TRIGGER_MANUAL)
+                applyReconciliationReport(report)
+                _modelState.update { it.copy(modelFeedback = "Cancelled update download for $modelId — existing verified model preserved.") }
+            } else {
+                val preservedUrl = _modelState.value.customUrls[modelId].orEmpty()
+                container.modelRegistryMigrator.removeEntry(modelId, preserveCustomUrl = preservedUrl)
+                container.preferencesRepository.removeModelRecord(modelId, preserveCustomUrl = preservedUrl)
+                _modelState.update { state ->
+                    state.copy(
+                        states = state.states + (modelId to DownloadState.Idle),
+                        freeStorageLabel = formatFreeStorage(container.downloader.availableStorageBytes()),
+                        modelFeedback = "Cancelled $modelId — partial file deleted and reset to Idle."
+                    )
+                }
+            }
+        }
+    }
+
+    /** Keeps the existing verified model on disk and dismisses the catalog update prompt for that hash. */
+    fun keepExistingModel(modelId: String) {
+        val entry = _modelState.value.catalog.firstOrNull { it.id == modelId } ?: return
+        val current = _modelState.value.states[modelId] as? DownloadState.Ready ?: return
+        viewModelScope.launch {
+            container.modelRegistryMigrator.markKeepExisting(modelId, entry.sha256Hex)
+            val updated = current.copy(updateAvailableForSha256 = null)
             _modelState.update { state ->
                 state.copy(
-                    states = state.states + (modelId to DownloadState.Idle),
-                    freeStorageLabel = formatFreeStorage(container.downloader.availableStorageBytes()),
-                    modelFeedback = "Cancelled $modelId — partial file deleted and reset to Idle."
+                    states = state.states + (modelId to updated),
+                    modelFeedback = "Keeping verified local ${entry.displayName} — no re-download needed."
                 )
             }
         }
     }
 
-    private fun startRealDownload(entry: ModelCatalogEntry, customUrl: String?, wifiOnly: Boolean) {
+    /** Downloads a newer catalog artifact into `downloads/<id>.part`, replacing `model.bin` only after verification. */
+    fun updateModelToLatest(modelId: String) {
+        val entry = _modelState.value.catalog.firstOrNull { it.id == modelId } ?: return
+        val wifiOnly = preferences.value.wifiOnlyDownload
+        val customUrl = _modelState.value.customUrls[modelId]
+        if (_modelState.value.simulatedDemoMode) {
+            emitSnackbar("Turn off Simulated Demo Mode to download the updated model pack.")
+            return
+        }
+        startRealDownload(entry, customUrl, wifiOnly, forceUpdate = true)
+    }
+
+    private fun startRealDownload(
+        entry: ModelCatalogEntry,
+        customUrl: String?,
+        wifiOnly: Boolean,
+        forceUpdate: Boolean = false
+    ) {
         val cancelFlag = AtomicBoolean(false)
         val pauseFlag = AtomicBoolean(false)
         cancelFlags[entry.id] = cancelFlag
@@ -1050,6 +1072,7 @@ class NegaritViewModel(
                 wifiOnly = wifiOnly,
                 isCancelled = { cancelFlag.get() },
                 isPaused = { pauseFlag.get() },
+                forceUpdate = forceUpdate,
                 onCallCreated = { call -> activeCalls[entry.id] = call },
                 onState = { newState ->
                     if (!cancelFlag.get()) {
@@ -1184,10 +1207,14 @@ class NegaritViewModel(
         viewModelScope.launch {
             container.downloader.deleteModel(modelId)
             val preservedUrl = _modelState.value.customUrls[modelId].orEmpty()
+            container.modelRegistryMigrator.removeEntry(modelId, preserveCustomUrl = preservedUrl)
             container.preferencesRepository.removeModelRecord(modelId, preserveCustomUrl = preservedUrl)
+            val report = container.reconcileModelRegistry(com.example.engine.ModelRegistryMigrator.TRIGGER_MANUAL)
             _modelState.update { state ->
                 state.copy(
                     states = state.states + (modelId to DownloadState.Idle),
+                    reusedModelBytes = report.totalReusedBytes,
+                    lastReconcileSummary = report.summaryMessage,
                     freeStorageLabel = formatFreeStorage(container.downloader.availableStorageBytes()),
                     modelFeedback = "Deleted local files for $modelId."
                 )
@@ -1291,6 +1318,11 @@ class NegaritViewModel(
 
     private suspend fun persistModelState(modelId: String, state: DownloadState) {
         val customUrl = _modelState.value.customUrls[modelId].orEmpty()
+        container.modelRegistryMigrator.recordState(
+            modelId = modelId,
+            state = state,
+            customUrl = customUrl
+        )
         val record = when (state) {
             is DownloadState.Ready -> PersistedModelRecord(
                 status = "ready",

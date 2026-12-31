@@ -30,7 +30,11 @@ sealed interface DownloadState {
         val sha256Verified: Boolean = true,
         val latencyMs: Int = 38,
         val isSimulated: Boolean = false,
-        val sha256Short: String = ""
+        val sha256Short: String = "",
+        val fullSha256Hex: String = "",
+        val sizeBytes: Long = 0L,
+        val reusedAfterUpdate: Boolean = false,
+        val updateAvailableForSha256: String? = null
     ) : DownloadState
     data class Paused(
         val downloadedBytes: Long,

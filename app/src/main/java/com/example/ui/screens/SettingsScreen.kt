@@ -72,6 +72,9 @@ import kotlin.math.roundToInt
 fun SettingsScreen(
     preferences: UserPreferences,
     featureGates: FeatureGateState,
+    reusedModelBytes: Long,
+    lastReconcileSummary: String,
+    lastReconcileTrigger: String,
     onSelectLanguage: (AppLanguage) -> Unit,
     onSelectAccessibilityMode: (AccessibilityMode) -> Unit,
     onVadChanged: (Int) -> Unit,
@@ -546,6 +549,27 @@ fun SettingsScreen(
                         if (featureGates.isBankingSafetyEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
                     )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 1.dp)
+                    Text(
+                        text = "Storage & Update Safety",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    DiagnosticRow(
+                        "Model Root",
+                        "filesDir/negarit_models/",
+                        MaterialTheme.colorScheme.primary
+                    )
+                    DiagnosticRow(
+                        "Reused Model Bytes",
+                        formatReusedBytes(reusedModelBytes),
+                        if (reusedModelBytes > 0L) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    DiagnosticRow(
+                        "Last Reconcile ($lastReconcileTrigger)",
+                        lastReconcileSummary,
+                        MaterialTheme.colorScheme.onSurface
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 1.dp)
                     DiagnosticRow(
                         "Safety Policy Mode",
                         preferences.accessibilityMode.title,
@@ -616,6 +640,17 @@ private fun SettingsToggleRow(
     }
 }
 
+private fun formatReusedBytes(bytes: Long): String {
+    if (bytes <= 0L) return "0 B"
+    val mb = bytes / (1024.0 * 1024.0)
+    return if (mb >= 1.0) {
+        String.format(java.util.Locale.US, "%.1f MB reused", mb)
+    } else {
+        val kb = bytes / 1024.0
+        String.format(java.util.Locale.US, "%.0f KB reused", kb)
+    }
+}
+
 @Composable
 private fun DiagnosticRow(
     label: String,
@@ -635,7 +670,10 @@ private fun DiagnosticRow(
         Text(
             text = value,
             style = MonoSmallStyle,
-            color = valueColor
+            color = valueColor,
+            maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            modifier = Modifier.padding(start = 12.dp)
         )
     }
 }
