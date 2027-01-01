@@ -33,6 +33,9 @@ class TtsFeedbackManager(private val context: Context) {
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     private var focusRequest: AudioFocusRequest? = null
 
+    private val engineLock = Any()
+    private var engineGeneration: Long = 0L
+
     @Volatile
     private var tts: TextToSpeech? = null
 
@@ -61,30 +64,63 @@ class TtsFeedbackManager(private val context: Context) {
         initEngine()
     }
 
-    @Synchronized
     private fun initEngine() {
-        if (tts != null || engineInitializing) return
-        engineInitializing = true
+        val gen: Long
+        synchronized(engineLock) {
+            if (tts != null || engineInitializing) return
+            engineInitializing = true
+            gen = ++engineGeneration
+        }
         _status.value = TtsAvailabilityStatus.INITIALIZING
         _statusDetail.value = "Checking device TTS voice packs..."
-        runCatching {
-            val instance = TextToSpeech(context.applicationContext) { initCode ->
-                engineInitializing = false
-                engineReady = initCode == TextToSpeech.SUCCESS
-                if (engineReady) {
-                    attachProgressListener()
+        val created = runCatching {
+            TextToSpeech(context.applicationContext) { initCode ->
+                val activeEngine: TextToSpeech?
+                synchronized(engineLock) {
+                    if (gen != engineGeneration) return@TextToSpeech
+                    engineInitializing = false
+                    engineReady = initCode == TextToSpeech.SUCCESS
+                    activeEngine = tts
+                }
+                if (initCode == TextToSpeech.SUCCESS) {
+                    activeEngine?.let { attachProgressListener(it) }
                     applyLanguageAndStatus(currentLanguage, currentEnabled)
                 } else {
                     _status.value = TtsAvailabilityStatus.UNAVAILABLE
                     _statusDetail.value = "Android TTS engine unavailable on this device"
                 }
             }
-            tts = instance
-        }.onFailure {
-            engineInitializing = false
-            engineReady = false
+        }.getOrNull()
+
+        if (created == null) {
+            synchronized(engineLock) {
+                if (gen == engineGeneration) {
+                    engineInitializing = false
+                    engineReady = false
+                }
+            }
             _status.value = TtsAvailabilityStatus.UNAVAILABLE
             _statusDetail.value = "Could not initialize Android TTS engine"
+            return
+        }
+
+        val shouldShutdownImmediately: Boolean
+        synchronized(engineLock) {
+            if (gen == engineGeneration) {
+                tts = created
+                shouldShutdownImmediately = false
+                if (engineReady) {
+                    // Handles synchronous init callbacks (e.g., Robolectric shadows)
+                    attachProgressListener(created)
+                }
+            } else {
+                shouldShutdownImmediately = true
+            }
+        }
+        if (shouldShutdownImmediately) {
+            runCatching { created.shutdown() }
+        } else if (engineReady) {
+            applyLanguageAndStatus(currentLanguage, currentEnabled)
         }
     }
 
@@ -92,33 +128,38 @@ class TtsFeedbackManager(private val context: Context) {
      * Re-initializes the Android TTS engine if it was previously released while idle.
      */
     fun ensureInitialized() {
-        if (currentEnabled && tts == null && !engineInitializing) {
+        val needsInit = synchronized(engineLock) {
+            currentEnabled && tts == null && !engineInitializing
+        }
+        if (needsInit) {
             initEngine()
         }
     }
 
-    private fun attachProgressListener() {
-        tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-            override fun onStart(utteranceId: String?) {
-                _isSpeaking.value = true
-            }
+    private fun attachProgressListener(engine: TextToSpeech) {
+        runCatching {
+            engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) {
+                    _isSpeaking.value = true
+                }
 
-            override fun onDone(utteranceId: String?) {
-                _isSpeaking.value = false
-                abandonAudioFocus()
-            }
+                override fun onDone(utteranceId: String?) {
+                    _isSpeaking.value = false
+                    abandonAudioFocus()
+                }
 
-            @Deprecated("Deprecated in Java")
-            override fun onError(utteranceId: String?) {
-                _isSpeaking.value = false
-                abandonAudioFocus()
-            }
+                @Deprecated("Deprecated in Java")
+                override fun onError(utteranceId: String?) {
+                    _isSpeaking.value = false
+                    abandonAudioFocus()
+                }
 
-            override fun onError(utteranceId: String?, errorCode: Int) {
-                _isSpeaking.value = false
-                abandonAudioFocus()
-            }
-        })
+                override fun onError(utteranceId: String?, errorCode: Int) {
+                    _isSpeaking.value = false
+                    abandonAudioFocus()
+                }
+            })
+        }
     }
 
     fun refreshState(language: AppLanguage, enabled: Boolean) {
@@ -129,25 +170,33 @@ class TtsFeedbackManager(private val context: Context) {
 
     private fun applyLanguageAndStatus(language: AppLanguage, enabled: Boolean) {
         if (!enabled) {
-            tts?.stop()
+            val engine = synchronized(engineLock) { tts }
+            runCatching { engine?.stop() }
             _isSpeaking.value = false
             abandonAudioFocus()
             _status.value = TtsAvailabilityStatus.DISABLED
             _statusDetail.value = "Disabled in Settings"
             return
         }
-        val engine = tts
+        val engine: TextToSpeech?
+        val isReady: Boolean
+        val isInitializing: Boolean
+        synchronized(engineLock) {
+            engine = tts
+            isReady = engineReady
+            isInitializing = engineInitializing
+        }
         if (engine == null) {
             initEngine()
             return
         }
-        if (!engineReady) {
-            _status.value = if (engineInitializing) {
+        if (!isReady) {
+            _status.value = if (isInitializing) {
                 TtsAvailabilityStatus.INITIALIZING
             } else {
                 TtsAvailabilityStatus.UNAVAILABLE
             }
-            _statusDetail.value = if (engineInitializing) {
+            _statusDetail.value = if (isInitializing) {
                 "Initializing Android TTS engine..."
             } else {
                 "TTS engine unavailable on this device"
@@ -227,7 +276,8 @@ class TtsFeedbackManager(private val context: Context) {
     }
 
     fun stop() {
-        runCatching { tts?.stop() }
+        val engine = synchronized(engineLock) { tts }
+        runCatching { engine?.stop() }
         _isSpeaking.value = false
         abandonAudioFocus()
     }
@@ -236,26 +286,40 @@ class TtsFeedbackManager(private val context: Context) {
      * Releases the underlying TextToSpeech binding when idle (e.g., app moved to background
      * or under memory pressure). Calling [refreshState] or [speak] lazily re-initializes it.
      */
-    @Synchronized
     fun releaseIfIdle(): Boolean {
-        if (_isSpeaking.value) return false
-        val engine = tts ?: return false
+        val engineToRelease: TextToSpeech?
+        synchronized(engineLock) {
+            if (_isSpeaking.value) return false
+            engineGeneration++
+            engineToRelease = tts
+            if (engineToRelease == null && !engineInitializing) return false
+            tts = null
+            engineReady = false
+            engineInitializing = false
+        }
         abandonAudioFocus()
-        runCatching { engine.stop() }
-        runCatching { engine.shutdown() }
-        tts = null
-        engineReady = false
-        engineInitializing = false
+        engineToRelease?.let { engine ->
+            runCatching { engine.stop() }
+            runCatching { engine.shutdown() }
+        }
         return true
     }
 
-    @Synchronized
     fun shutdown() {
-        stop()
-        runCatching { tts?.shutdown() }
-        tts = null
-        engineReady = false
-        engineInitializing = false
+        val engineToRelease: TextToSpeech?
+        synchronized(engineLock) {
+            engineGeneration++
+            engineToRelease = tts
+            tts = null
+            engineReady = false
+            engineInitializing = false
+        }
+        _isSpeaking.value = false
+        abandonAudioFocus()
+        engineToRelease?.let { engine ->
+            runCatching { engine.stop() }
+            runCatching { engine.shutdown() }
+        }
     }
 
     private fun requestAudioFocus() {

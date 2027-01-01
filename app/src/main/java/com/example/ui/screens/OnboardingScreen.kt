@@ -1,12 +1,11 @@
 package com.example.ui.screens
 
 import android.Manifest
-import android.content.Intent
+import android.app.Activity
 import android.content.pm.PackageManager
-import android.net.Uri
-import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.app.ActivityCompat
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -41,8 +40,10 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,7 +57,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.model.AccessibilityMode
+import com.example.ui.PermissionSettingsHelper
 import com.example.ui.components.OfflineStatusBadge
 import com.example.ui.components.RestrictedSettingsHelperCard
 import com.example.ui.components.TonalCard
@@ -68,31 +73,85 @@ fun OnboardingScreen(
     accessibilityMode: AccessibilityMode,
     onSelectAccessibilityMode: (AccessibilityMode) -> Unit,
     onGetStarted: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onPermissionsChanged: () -> Unit = {},
+    onStatusMessage: ((String) -> Unit)? = null
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
 
-    // Check real runtime permission first, allow preview toggle in emulator if denied
-    var micGranted by remember {
-        mutableStateOf(
-            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
-                PackageManager.PERMISSION_GRANTED
-        )
+    fun checkMicGranted(): Boolean = runCatching {
+        ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+    }.getOrDefault(false)
+
+    var micGranted by remember { mutableStateOf(checkMicGranted()) }
+    var overlayGranted by remember { mutableStateOf(PermissionSettingsHelper.canDrawOverlaysSafe(context)) }
+    var permissionFeedback by remember { mutableStateOf<String?>(null) }
+    var feedbackIsError by remember { mutableStateOf(false) }
+    var showOpenAppInfoAction by remember { mutableStateOf(false) }
+
+    fun syncPermissions() {
+        val mic = checkMicGranted()
+        val overlay = PermissionSettingsHelper.canDrawOverlaysSafe(context)
+        micGranted = mic
+        overlayGranted = overlay
+        if (mic && overlay) {
+            permissionFeedback = null
+            feedbackIsError = false
+            showOpenAppInfoAction = false
+        } else if (overlay && feedbackIsError.not()) {
+            permissionFeedback = null
+            showOpenAppInfoAction = false
+        }
+        onPermissionsChanged()
     }
-    var overlayGranted by remember {
-        mutableStateOf(Settings.canDrawOverlays(context))
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                syncPermissions()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     val micLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
-        micGranted = granted
+        micGranted = granted || checkMicGranted()
+        if (micGranted) {
+            permissionFeedback = null
+            feedbackIsError = false
+            showOpenAppInfoAction = false
+        } else {
+            val activity = context as? Activity
+            val permanentlyDenied = activity != null &&
+                !ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.RECORD_AUDIO)
+            val msg = if (permanentlyDenied) {
+                "የማይክሮፎን መጠየቂያው ተዘግቷል — እባክዎ App Info → Permissions → Microphone ሄደው ይፍቀዱ። / Mic prompt blocked — open App Info → Permissions → Microphone."
+            } else {
+                "Microphone permission is required for voice commands."
+            }
+            permissionFeedback = msg
+            feedbackIsError = true
+            showOpenAppInfoAction = true
+            onStatusMessage?.invoke(msg)
+        }
+        onPermissionsChanged()
     }
 
     val overlayLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) {
-        overlayGranted = Settings.canDrawOverlays(context)
+        overlayGranted = PermissionSettingsHelper.canDrawOverlaysSafe(context)
+        if (overlayGranted) {
+            permissionFeedback = null
+            feedbackIsError = false
+            showOpenAppInfoAction = false
+        }
+        onPermissionsChanged()
     }
 
     val addressedCount = (if (micGranted) 1 else 0) + (if (overlayGranted) 1 else 0) + 1
@@ -222,9 +281,18 @@ fun OnboardingScreen(
                 buttonTag = "btn_mic_perm",
                 onActionClick = {
                     if (!micGranted) {
-                        micLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        PermissionSettingsHelper.safeLaunchPermission(
+                            launcher = micLauncher,
+                            permission = Manifest.permission.RECORD_AUDIO,
+                            onError = { err ->
+                                permissionFeedback = err
+                                feedbackIsError = true
+                                showOpenAppInfoAction = true
+                                onStatusMessage?.invoke(err)
+                            }
+                        )
                     } else {
-                        micGranted = false
+                        syncPermissions()
                     }
                 }
             )
@@ -234,9 +302,9 @@ fun OnboardingScreen(
                 icon = Icons.Filled.PictureInPictureAlt,
                 iconBg = MaterialTheme.colorScheme.secondaryContainer,
                 iconTint = MaterialTheme.colorScheme.secondary,
-                title = "Draw Over Apps (በሌሎች አፖች ላይ)",
-                description = "Enables the floating Negarit mic bubble over any app.",
-                footerHint = "SYSTEM_ALERT_WINDOW",
+                title = "Display Over Other Apps (በሌሎች አፖች ላይ)",
+                description = "Optional — opens Android Settings. Find Negarit AI and turn ON 'Display over other apps', then return.",
+                footerHint = "Optional • Opens Settings",
                 granted = overlayGranted,
                 badgeText = if (overlayGranted) "Granted" else "Not Granted",
                 badgeContainer = if (overlayGranted) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.secondaryContainer,
@@ -245,20 +313,85 @@ fun OnboardingScreen(
                 buttonTag = "btn_overlay_perm",
                 onActionClick = {
                     if (!overlayGranted) {
-                        runCatching {
-                            val intent = Intent(
-                                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                Uri.parse("package:${context.packageName}")
-                            )
-                            overlayLauncher.launch(intent)
-                        }.onFailure {
-                            overlayGranted = true
+                        val opened = PermissionSettingsHelper.openOverlaySettings(
+                            context = context,
+                            launcher = overlayLauncher,
+                            onError = { err ->
+                                permissionFeedback = err
+                                feedbackIsError = true
+                                showOpenAppInfoAction = true
+                                onStatusMessage?.invoke(err)
+                            }
+                        )
+                        if (opened && !PermissionSettingsHelper.canDrawOverlaysSafe(context)) {
+                            permissionFeedback = "በተከፈተው Settings ውስጥ 'Negarit AI' ን መርጠው 'Display over other apps' ያብሩ፣ ከዚያ ይመለሱ። ከታገደ App Info → ⋮ → Allow restricted settings ይጠቀሙ።"
+                            feedbackIsError = false
+                            showOpenAppInfoAction = true
                         }
                     } else {
-                        overlayGranted = false
+                        syncPermissions()
                     }
                 }
             )
+
+            permissionFeedback?.let { feedback ->
+                TonalCard(
+                    containerColor = if (feedbackIsError) {
+                        MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f)
+                    } else {
+                        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
+                    },
+                    borderColor = if (feedbackIsError) {
+                        MaterialTheme.colorScheme.error.copy(alpha = 0.5f)
+                    } else {
+                        MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f)
+                    },
+                    cornerRadius = 12.dp
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = feedback,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (feedbackIsError) {
+                                MaterialTheme.colorScheme.onErrorContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSecondaryContainer
+                            },
+                            modifier = Modifier.testTag("onboarding_permission_feedback")
+                        )
+                        if (showOpenAppInfoAction) {
+                            OutlinedButton(
+                                onClick = {
+                                    PermissionSettingsHelper.openAppInfoSettings(
+                                        context = context,
+                                        onError = { err ->
+                                            permissionFeedback = err
+                                            feedbackIsError = true
+                                            onStatusMessage?.invoke(err)
+                                        }
+                                    )
+                                },
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("btn_feedback_open_app_info")
+                            ) {
+                                Text(
+                                    text = "Open App Info / የአፕ መረጃ ክፈት",
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontFamily = NotoSansEthiopicFamily
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+            }
 
             // 3. Accessibility Guidance Card
             AccessibilityModeSelector(
@@ -267,7 +400,13 @@ fun OnboardingScreen(
             )
 
             RestrictedSettingsHelperCard(
-                highlighted = accessibilityMode == AccessibilityMode.ADVANCED_SCREEN_CONTROL
+                highlighted = accessibilityMode == AccessibilityMode.ADVANCED_SCREEN_CONTROL,
+                onOpenSettingsError = { err ->
+                    permissionFeedback = err
+                    feedbackIsError = true
+                    showOpenAppInfoAction = true
+                    onStatusMessage?.invoke(err)
+                }
             )
 
             Spacer(modifier = Modifier.height(4.dp))

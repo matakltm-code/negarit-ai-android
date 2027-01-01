@@ -60,6 +60,7 @@ import com.example.model.FeatureGateState
 import com.example.model.UserPreferences
 import com.example.ui.BankingAuthResult
 import com.example.ui.BankingSafetyAuthHelper
+import com.example.ui.PermissionSettingsHelper
 import com.example.ui.components.RestrictedSettingsHelperCard
 import com.example.ui.components.TonalCard
 import com.example.ui.theme.MonoSmallStyle
@@ -298,7 +299,11 @@ fun SettingsScreen(
                                     if (granted) {
                                         onDirectCallChanged(true)
                                     } else {
-                                        callPermissionLauncher.launch(Manifest.permission.CALL_PHONE)
+                                        PermissionSettingsHelper.safeLaunchPermission(
+                                            launcher = callPermissionLauncher,
+                                            permission = Manifest.permission.CALL_PHONE,
+                                            onError = onStatusMessage
+                                        )
                                     }
                                 }
                             }

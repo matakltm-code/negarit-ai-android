@@ -153,13 +153,13 @@ class NegaritApplication : Application(), Application.ActivityLifecycleCallbacks
 
     override fun onActivityStarted(activity: Activity) {
         startedActivityCount++
-        container.ttsManager.ensureInitialized()
+        runCatching { container.ttsManager.ensureInitialized() }
     }
 
     override fun onActivityStopped(activity: Activity) {
         startedActivityCount = (startedActivityCount - 1).coerceAtLeast(0)
         if (startedActivityCount == 0 && !container.isVoiceServiceRunning.value) {
-            container.ttsManager.releaseIfIdle()
+            runCatching { container.ttsManager.releaseIfIdle() }
         }
     }
 
@@ -168,7 +168,7 @@ class NegaritApplication : Application(), Application.ActivityLifecycleCallbacks
         if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN &&
             !container.isVoiceServiceRunning.value
         ) {
-            container.ttsManager.releaseIfIdle()
+            runCatching { container.ttsManager.releaseIfIdle() }
         }
     }
 

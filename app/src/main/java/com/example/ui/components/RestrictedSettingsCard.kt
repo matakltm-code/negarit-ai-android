@@ -1,8 +1,5 @@
 package com.example.ui.components
 
-import android.content.Intent
-import android.net.Uri
-import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -29,6 +26,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.ui.PermissionSettingsHelper
 import com.example.ui.theme.forBilingualText
 
 /**
@@ -97,7 +95,7 @@ fun RestrictedSettingsHelperCard(
             }
 
             Text(
-                text = "For sideloaded APKs, Android 13–16 disables Accessibility until you manually allow restricted settings. Standard Intents (Calls, SMS, Alarms, Torch) work without this step.",
+                text = "For sideloaded APKs, Android 13–16 may lock Accessibility and 'Display over other apps' until you allow restricted settings. Standard Intents (Calls, SMS, Alarms, Torch) work without this step.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -110,15 +108,10 @@ fun RestrictedSettingsHelperCard(
 
             Button(
                 onClick = {
-                    val intent = Intent(
-                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                        Uri.fromParts("package", context.packageName, null)
-                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    runCatching {
-                        context.startActivity(intent)
-                    }.onFailure {
-                        onOpenSettingsError?.invoke("ቅንብሮችን መክፈት አልተቻለም / Could not open App Info")
-                    }
+                    PermissionSettingsHelper.openAppInfoSettings(
+                        context = context,
+                        onError = onOpenSettingsError
+                    )
                 },
                 shape = CircleShape,
                 colors = ButtonDefaults.buttonColors(

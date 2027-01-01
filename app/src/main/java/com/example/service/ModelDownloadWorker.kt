@@ -165,7 +165,7 @@ class ModelDownloadWorker(
 
     private fun createForegroundInfo(title: String, percent: Int, indeterminate: Boolean): ForegroundInfo {
         val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_negarit)
             .setContentTitle("Negarit AI — $title")
             .setContentText(if (indeterminate) "Checking integrity..." else "Downloading offline model ($percent%)")
             .setOngoing(true)

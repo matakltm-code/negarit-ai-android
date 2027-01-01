@@ -1,13 +1,12 @@
 package com.example.ui.screens
 
 import android.Manifest
-import android.content.Intent
+import android.app.Activity
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
-import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -49,6 +48,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -59,10 +63,14 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.engine.MatchedContact
 import com.example.engine.SttSource
 import com.example.model.FeatureGateState
 import com.example.model.UserPreferences
+import com.example.ui.PermissionSettingsHelper
 import com.example.ui.VoiceHubUiState
 import com.example.ui.components.TonalCard
 import com.example.ui.theme.MonoSmallStyle
@@ -90,48 +98,101 @@ fun VoiceHubScreen(
     onHideOverlayPreview: () -> Unit,
     onNavigateToModels: () -> Unit,
     onPermissionsChanged: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onStatusMessage: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val lifecycleState by lifecycleOwner.lifecycle.currentStateFlow.collectAsStateWithLifecycle()
+    var pendingStartListener by remember { mutableStateOf(false) }
+
     val micPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
-    ) {
+    ) { granted ->
+        if (!granted) {
+            val activity = context as? Activity
+            val permanentlyDenied = activity != null &&
+                !ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.RECORD_AUDIO)
+            if (permanentlyDenied) {
+                onStatusMessage("Mic prompt blocked — opening App Info → Permissions → Microphone.")
+                PermissionSettingsHelper.openAppInfoSettings(context = context, onError = onStatusMessage)
+            } else {
+                onStatusMessage("Microphone permission is required for voice commands.")
+            }
+        }
         onPermissionsChanged()
     }
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
-    ) {
-        onToggleVoiceService()
+    ) { granted ->
+        if (!granted) {
+            onStatusMessage("Notification permission denied — listener status may be hidden.")
+        }
+        // Defer FGS start until the Activity is fully RESUMED to avoid ForegroundServiceStartNotAllowedException.
+        pendingStartListener = true
     }
     val contactsPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) {
         onPermissionsChanged()
     }
-    val hasContactsPermission = ContextCompat.checkSelfPermission(
-        context,
-        Manifest.permission.READ_CONTACTS
-    ) == PackageManager.PERMISSION_GRANTED
+
+    LaunchedEffect(pendingStartListener, lifecycleState) {
+        if (pendingStartListener && lifecycleState.isAtLeast(Lifecycle.State.RESUMED)) {
+            pendingStartListener = false
+            onToggleVoiceService()
+        }
+    }
+
+    val hasMicPermission = runCatching {
+        ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+    }.getOrDefault(false)
+    val hasContactsPermission = runCatching {
+        ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.READ_CONTACTS
+        ) == PackageManager.PERMISSION_GRANTED
+    }.getOrDefault(false)
+
     val startOrStopVoiceService: () -> Unit = {
-        if (!isVoiceServiceRunning &&
+        if (isVoiceServiceRunning) {
+            onToggleVoiceService()
+        } else if (!hasMicPermission) {
+            onStatusMessage("Grant Microphone permission first to start listener.")
+            PermissionSettingsHelper.safeLaunchPermission(
+                launcher = micPermissionLauncher,
+                permission = Manifest.permission.RECORD_AUDIO,
+                onError = onStatusMessage
+            )
+        } else if (
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(
                 context,
                 Manifest.permission.POST_NOTIFICATIONS
             ) != PackageManager.PERMISSION_GRANTED
         ) {
-            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            val launched = PermissionSettingsHelper.safeLaunchPermission(
+                launcher = notificationPermissionLauncher,
+                permission = Manifest.permission.POST_NOTIFICATIONS,
+                onError = onStatusMessage
+            )
+            if (!launched) {
+                onToggleVoiceService()
+            }
         } else {
             onToggleVoiceService()
         }
     }
     val openOverlaySettings: () -> Unit = {
-        runCatching {
-            val intent = Intent(
-                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                Uri.parse("package:${context.packageName}")
-            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(intent)
+        val opened = PermissionSettingsHelper.openOverlaySettings(
+            context = context,
+            onError = onStatusMessage
+        )
+        if (opened) {
+            onStatusMessage("Settings ውስጥ 'Negarit AI' ን መርጠው 'Display over other apps' ያብሩ፣ ከዚያ ይመለሱ።")
         }
     }
     val extraScrollBottomPadding = when {
@@ -422,7 +483,11 @@ fun VoiceHubScreen(
                         .heightIn(min = 48.dp)
                         .clip(CircleShape)
                         .clickable(enabled = !hasContactsPermission) {
-                            contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+                            PermissionSettingsHelper.safeLaunchPermission(
+                                launcher = contactsPermissionLauncher,
+                                permission = Manifest.permission.READ_CONTACTS,
+                                onError = onStatusMessage
+                            )
                         }
                         .testTag("btn_grant_contacts")
                 ) {
@@ -453,7 +518,13 @@ fun VoiceHubScreen(
                 vadThresholdDb = preferences.vadSensitivityDb,
                 onMicOrbClick = onMicOrbClick,
                 onKillPipeline = onKillPipeline,
-                onGrantMicPermission = { micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) },
+                onGrantMicPermission = {
+                    PermissionSettingsHelper.safeLaunchPermission(
+                        launcher = micPermissionLauncher,
+                        permission = Manifest.permission.RECORD_AUDIO,
+                        onError = onStatusMessage
+                    )
+                },
                 onNavigateToModels = onNavigateToModels
             )
 

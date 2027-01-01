@@ -201,7 +201,9 @@ fun NegaritApp(viewModel: NegaritViewModel) {
                                 popUpTo(Route.ONBOARDING) { inclusive = true }
                                 launchSingleTop = true
                             }
-                        }
+                        },
+                        onPermissionsChanged = viewModel::refreshRuntimePermissions,
+                        onStatusMessage = viewModel::emitSnackbar
                     )
                 }
 
@@ -226,7 +228,8 @@ fun NegaritApp(viewModel: NegaritViewModel) {
                         onToggleOverlayPreview = viewModel::toggleFloatingOverlayPreview,
                         onHideOverlayPreview = viewModel::hideFloatingOverlayPreview,
                         onNavigateToModels = { navigateToTab(Route.MODEL_MANAGER) },
-                        onPermissionsChanged = viewModel::refreshRuntimePermissions
+                        onPermissionsChanged = viewModel::refreshRuntimePermissions,
+                        onStatusMessage = viewModel::emitSnackbar
                     )
                 }
 

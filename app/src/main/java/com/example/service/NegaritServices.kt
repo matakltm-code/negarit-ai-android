@@ -74,6 +74,12 @@ class NegaritVoiceService : Service() {
             _isRunning.value = true
         } catch (_: SecurityException) {
             stopServiceInternal()
+        } catch (_: IllegalStateException) {
+            // Covers Android 12+ ForegroundServiceStartNotAllowedException
+            stopServiceInternal()
+        } catch (_: Exception) {
+            // Covers InvalidForegroundServiceTypeException and OEM notification rejections
+            stopServiceInternal()
         }
         return START_NOT_STICKY
     }
@@ -85,8 +91,8 @@ class NegaritVoiceService : Service() {
 
     private fun stopServiceInternal() {
         _isRunning.value = false
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+        runCatching { stopSelf() }
     }
 
     private fun createChannel() {
@@ -120,7 +126,7 @@ class NegaritVoiceService : Service() {
         )
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_negarit)
             .setContentTitle(getString(R.string.service_notification_title))
             .setContentText(getString(R.string.service_notification_text))
             .setContentIntent(openAppIntent)
@@ -156,8 +162,8 @@ class NegaritVoiceService : Service() {
 
         fun stop(context: Context) {
             _isRunning.value = false
-            val intent = Intent(context, NegaritVoiceService::class.java).setAction(ACTION_STOP)
-            runCatching { context.startService(intent) }
+            val intent = Intent(context, NegaritVoiceService::class.java)
+            runCatching { context.stopService(intent) }
         }
     }
 }
@@ -378,7 +384,9 @@ class NegaritOverlayService : Service() {
         val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
 
         fun canDrawOverlays(context: Context): Boolean {
-            return Settings.canDrawOverlays(context)
+            return runCatching {
+                Settings.canDrawOverlays(context)
+            }.getOrDefault(false)
         }
 
         fun start(context: Context): Boolean {
@@ -392,8 +400,8 @@ class NegaritOverlayService : Service() {
 
         fun stop(context: Context) {
             _isRunning.value = false
-            val intent = Intent(context, NegaritOverlayService::class.java).setAction(ACTION_STOP)
-            runCatching { context.startService(intent) }
+            val intent = Intent(context, NegaritOverlayService::class.java)
+            runCatching { context.stopService(intent) }
         }
     }
 }
