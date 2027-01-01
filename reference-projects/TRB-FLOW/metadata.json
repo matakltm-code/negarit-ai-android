@@ -1,0 +1,6 @@
+{
+  "name": "JARVIS Phone OS",
+  "description": "JARVIS Phone OS: 100% free, zero-API-key offline autonomous Android agent combining ARTEMIS Accessibility+OCR automation, ADK Planner/Executor/Verifier loops, llama.cpp GGUF / local Ollama bridge, and local A2A JSON-RPC 2.0 server.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

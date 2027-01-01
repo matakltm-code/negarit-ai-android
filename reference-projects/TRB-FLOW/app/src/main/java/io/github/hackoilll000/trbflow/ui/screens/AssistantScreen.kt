@@ -1,0 +1,728 @@
+package io.github.hackoilll000.trbflow.ui.screens
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SuggestionChip
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.core.net.toUri
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.hackoilll000.trbflow.R
+import io.github.hackoilll000.trbflow.core.automation.AdkStage
+import io.github.hackoilll000.trbflow.core.automation.ArtemisExecutionMode
+import io.github.hackoilll000.trbflow.core.llm.LocalLlmBackend
+import io.github.hackoilll000.trbflow.core.model.SessionState
+import io.github.hackoilll000.trbflow.core.permissions.RestrictedPermissionHelper
+import io.github.hackoilll000.trbflow.core.permissions.RestrictedPermissionType
+import io.github.hackoilll000.trbflow.ui.FreefallViewModel
+import io.github.hackoilll000.trbflow.ui.components.AppUpdateBanner
+import io.github.hackoilll000.trbflow.ui.components.ConfirmationPromptDialog
+import io.github.hackoilll000.trbflow.ui.components.PermissionSetupSheet
+import io.github.hackoilll000.trbflow.ui.components.RiskBadge
+import io.github.hackoilll000.trbflow.ui.components.TrbSectionCard
+import io.github.hackoilll000.trbflow.ui.theme.TrbIcons
+import java.util.Locale
+
+@Composable
+fun AssistantScreen(
+    viewModel: FreefallViewModel,
+    onOpenPermissions: () -> Unit,
+    onOpenModels: () -> Unit,
+) {
+    val context = LocalContext.current
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val artemis by viewModel.artemisState.collectAsStateWithLifecycle()
+    val embeddedMetrics by viewModel.embeddedMetrics.collectAsStateWithLifecycle()
+    val bridgeMetrics by viewModel.bridgeMetrics.collectAsStateWithLifecycle()
+    val activeMetrics = if (settings.localBackend == LocalLlmBackend.EMBEDDED_LLAMA_CPP) embeddedMetrics else bridgeMetrics
+
+    val voice by viewModel.voiceState.collectAsStateWithLifecycle()
+    val permissions by viewModel.permissionSnapshot.collectAsStateWithLifecycle()
+    val updateInfo by viewModel.updateInfo.collectAsStateWithLifecycle()
+    val localRuntime by viewModel.localRuntimeState.collectAsStateWithLifecycle()
+    val voicePackState by viewModel.voicePackState.collectAsStateWithLifecycle()
+    val downloadedModels by viewModel.downloadedModels.collectAsStateWithLifecycle()
+    val downloadState by viewModel.downloadState.collectAsStateWithLifecycle()
+
+    var goalText by rememberSaveable { mutableStateOf("") }
+    var activeSetupPermission by rememberSaveable { mutableStateOf<RestrictedPermissionType?>(null) }
+    var pendingOverlayEnable by rememberSaveable { mutableStateOf(false) }
+
+    val micLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        viewModel.refreshDiagnostics()
+        if (granted) viewModel.toggleVoiceListening()
+    }
+
+    val bgVoiceMicLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        viewModel.refreshDiagnostics()
+        if (granted) viewModel.toggleBackgroundVoice(true)
+    }
+
+    activeSetupPermission?.let { targetPerm ->
+        PermissionSetupSheet(
+            permissionType = targetPerm,
+            onDismiss = {
+                activeSetupPermission = null
+                pendingOverlayEnable = false
+                viewModel.refreshDiagnostics()
+            },
+            onPermissionGranted = {
+                viewModel.refreshDiagnostics()
+                if (targetPerm == RestrictedPermissionType.SYSTEM_ALERT_WINDOW && pendingOverlayEnable) {
+                    viewModel.toggleFloatingOverlay(true)
+                }
+                pendingOverlayEnable = false
+            },
+        )
+    }
+
+    artemis.pendingConfirmation?.let { req ->
+        ConfirmationPromptDialog(request = req, onDecision = viewModel::confirmAction)
+    }
+
+    val isBusy = artemis.sessionState in setOf(
+        SessionState.OBSERVING,
+        SessionState.THINKING,
+        SessionState.EXECUTING,
+        SessionState.AWAITING_CONFIRMATION,
+        SessionState.PAUSED,
+    )
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        if (updateInfo.hasUpdate) {
+            item {
+                AppUpdateBanner(updateInfo) { url ->
+                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) }
+                }
+            }
+        }
+
+        // JARVIS Phone OS Dark Tech Studio Hero Card
+        item {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(MaterialTheme.shapes.large),
+            ) {
+                Image(
+                    painter = painterResource(R.drawable.img_freefall_hero),
+                    contentDescription = "JARVIS Phone OS Banner",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.matchParentSize(),
+                )
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    MaterialTheme.colorScheme.background.copy(alpha = 0.68f),
+                                    MaterialTheme.colorScheme.background.copy(alpha = 0.94f),
+                                ),
+                            ),
+                        ),
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "JARVIS Command Console",
+                                style = MaterialTheme.typography.headlineMedium,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = "100% Free • Offline ARTEMIS + ADK • ${settings.localBackend.displayName.substringBefore(" (")}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                        Surface(
+                            shape = MaterialTheme.shapes.small,
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
+                        ) {
+                            Text(
+                                text = "${permissions.readinessCount}/3 Ready",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        CompactStatusChip(
+                            label = if (permissions.microphoneGranted) "Mic Ready" else "Mic Needed",
+                            active = permissions.microphoneGranted,
+                            onClick = {
+                                if (permissions.microphoneGranted) onOpenPermissions()
+                                else micLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            },
+                        )
+                        CompactStatusChip(
+                            label = if (permissions.accessibilityEnabled) "Ax + Kill Ready" else "Enable Ax",
+                            active = permissions.accessibilityEnabled,
+                            onClick = {
+                                if (permissions.accessibilityEnabled) onOpenPermissions()
+                                else activeSetupPermission = RestrictedPermissionType.ACCESSIBILITY
+                            },
+                        )
+                        CompactStatusChip(
+                            label = if (permissions.overlayGranted) "Pill Overlay" else "Allow Overlay",
+                            active = permissions.overlayGranted,
+                            onClick = {
+                                if (permissions.overlayGranted) onOpenPermissions()
+                                else activeSetupPermission = RestrictedPermissionType.SYSTEM_ALERT_WINDOW
+                            },
+                        )
+                        CompactStatusChip(
+                            label = String.format(
+                                Locale.US,
+                                "RAM %d/%d MB • %.1f tok/s",
+                                activeMetrics.ramUsedMb,
+                                activeMetrics.ramTotalMb,
+                                activeMetrics.tokensPerSec,
+                            ),
+                            active = localRuntime.loadedModelId != null || settings.localBackend == LocalLlmBackend.LOCAL_OPENAI_BRIDGE,
+                            onClick = onOpenModels,
+                        )
+                    }
+                }
+            }
+        }
+
+        // Flash vs Pro (ADK) Execution Mode Toggle & Safety Strip
+        item {
+            TrbSectionCard(
+                title = "ARTEMIS Mode & Safety Guardrails",
+                subtitle = settings.artemisMode.description,
+                icon = TrbIcons.Layers,
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    ArtemisExecutionMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = settings.artemisMode == mode,
+                            onClick = { viewModel.setArtemisMode(mode) },
+                            label = { Text(mode.displayName) },
+                            modifier = Modifier.testTag("mode_chip_${mode.wireName}"),
+                        )
+                    }
+                }
+                if (settings.artemisMode == ArtemisExecutionMode.PRO || artemis.adkStage != AdkStage.IDLE) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        listOf(AdkStage.PLANNER, AdkStage.EXECUTOR, AdkStage.VERIFIER).forEach { stage ->
+                            val current = artemis.adkStage == stage
+                            Surface(
+                                shape = MaterialTheme.shapes.extraSmall,
+                                color = if (current) {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                                },
+                                border = if (current) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null,
+                            ) {
+                                Text(
+                                    text = stage.name,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (current) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = "Guardrails Active: Banking/UPI/Vaults hard-blocked • Password fields masked • Press Volume Down anytime to abort",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.tertiary,
+                        modifier = Modifier.padding(10.dp),
+                    )
+                }
+            }
+        }
+
+        // Human-in-the-Loop Inline Confirmation Card when paused on sensitive action
+        artemis.pendingConfirmation?.let { req ->
+            item {
+                TrbSectionCard(
+                    title = "Approval Required",
+                    subtitle = req.decision.reason,
+                    icon = TrbIcons.Shield,
+                    accentColor = MaterialTheme.colorScheme.error,
+                ) {
+                    Text(req.command.rawLine, style = MaterialTheme.typography.bodyMedium)
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(
+                            onClick = { viewModel.confirmAction(true) },
+                            modifier = Modifier.weight(1f).testTag("inline_approve_button"),
+                        ) {
+                            Text("Approve")
+                        }
+                        OutlinedButton(
+                            onClick = { viewModel.confirmAction(false) },
+                            modifier = Modifier.weight(1f).testTag("inline_cancel_button"),
+                        ) {
+                            Text("Cancel")
+                        }
+                    }
+                }
+            }
+        }
+
+        // Offline GGUF & Voice Pack Prompt (if empty)
+        val needsVoicePack = voicePackState.installedPackIds.isEmpty()
+        val needsOfflineModel = downloadedModels.isEmpty()
+        val packDownloadActive = voicePackState.isDownloading || downloadState.isDownloading
+        if (needsVoicePack || needsOfflineModel || packDownloadActive) {
+            item {
+                val defaultVoicePack = viewModel.availableVoicePacks.firstOrNull { it.id == "vosk_en_in" }
+                    ?: viewModel.availableVoicePacks.firstOrNull()
+                val quickModel = viewModel.recommendedModels.firstOrNull()
+                val dlPercent = (downloadState.progress * 100f).toInt().coerceIn(0, 100)
+                TrbSectionCard(
+                    title = "Offline AI & Voice Packs",
+                    subtitle = when {
+                        downloadState.isDownloading -> "Downloading ${downloadState.activeFileName} ($dlPercent%)"
+                        voicePackState.isDownloading -> voicePackState.statusText
+                        else -> "Download GGUF models, import local .gguf, or connect 127.0.0.1:11434"
+                    },
+                    icon = TrbIcons.CloudDownload,
+                ) {
+                    if (downloadState.isDownloading) {
+                        LinearProgressIndicator(
+                            progress = { downloadState.progress.coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                    } else if (voicePackState.isDownloading) {
+                        LinearProgressIndicator(
+                            progress = { voicePackState.progress.coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (needsVoicePack && defaultVoicePack != null) {
+                            OutlinedButton(
+                                enabled = !voicePackState.isDownloading,
+                                onClick = { viewModel.downloadVoicePack(defaultVoicePack) },
+                                modifier = Modifier.testTag("quick_voice_pack_button"),
+                            ) {
+                                Text("Voice Pack (${defaultVoicePack.sizeMb} MB)")
+                            }
+                        }
+                        if (needsOfflineModel && quickModel != null) {
+                            Button(
+                                enabled = !downloadState.isDownloading,
+                                onClick = { viewModel.downloadRecommendedModel(quickModel) },
+                                modifier = Modifier.testTag("quick_ai_model_button"),
+                            ) {
+                                Text("${quickModel.title.substringBefore(" (")} (${quickModel.sizeMb} MB)")
+                            }
+                        }
+                        OutlinedButton(onClick = onOpenModels) {
+                            Text("Model Manager")
+                        }
+                    }
+                }
+            }
+        }
+
+        // Voice + Text Command Console
+        item {
+            TrbSectionCard(
+                title = "Voice & Natural-Language Input",
+                subtitle = voice.statusText,
+                icon = TrbIcons.Bolt,
+                accentColor = if (voice.isListening) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
+            ) {
+                if (voice.isListening || voice.partialTranscript.isNotBlank()) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = MaterialTheme.shapes.small,
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp)) {
+                            Text(
+                                text = if (voice.partialTranscript.isNotBlank()) {
+                                    "Speech: \"${voice.partialTranscript}\""
+                                } else {
+                                    "Listening offline… speak an Android command"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            )
+                            if (voice.isListening) {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                LinearProgressIndicator(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    OutlinedTextField(
+                        value = goalText,
+                        onValueChange = { goalText = it },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("goal_input"),
+                        placeholder = { Text("Command: e.g. Open Settings and check Wi-Fi") },
+                        singleLine = false,
+                        maxLines = 3,
+                    )
+
+                    val micGlow by animateColorAsState(
+                        targetValue = if (voice.isListening) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                        label = "micGlow",
+                    )
+                    Surface(
+                        shape = CircleShape,
+                        color = micGlow.copy(alpha = 0.16f),
+                        border = BorderStroke(1.5.dp, micGlow),
+                        modifier = Modifier
+                            .size(52.dp)
+                            .clip(CircleShape)
+                            .clickable(role = Role.Button) {
+                                val hasMic = ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.RECORD_AUDIO,
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (hasMic) {
+                                    viewModel.toggleVoiceListening()
+                                } else {
+                                    micLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                }
+                            }
+                            .testTag("voice_mic_fab"),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (voice.isListening) TrbIcons.MicOff else TrbIcons.Mic,
+                                contentDescription = if (voice.isListening) "Stop listening" else "Start offline voice command",
+                                tint = micGlow,
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Button(
+                        onClick = {
+                            viewModel.submitGoal(goalText)
+                            goalText = ""
+                        },
+                        enabled = goalText.isNotBlank(),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("run_command_button"),
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Execute (${settings.artemisMode.shortLabel})", fontWeight = FontWeight.SemiBold)
+                    }
+
+                    if (isBusy) {
+                        IconButton(onClick = viewModel::togglePause) {
+                            Icon(TrbIcons.Pause, contentDescription = "Pause execution")
+                        }
+                        Button(
+                            onClick = viewModel::emergencyStop,
+                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("emergency_stop_button"),
+                        ) {
+                            Icon(TrbIcons.Stop, contentDescription = "Emergency Stop", tint = Color.White)
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    listOf(
+                        "Open Settings and check Wi-Fi" to "Wi-Fi Settings",
+                        "Create file named jarvis_notes.txt with daily plan" to "Create Note",
+                        "Run AutoQA crash check on current UI tree" to "AutoQA Check",
+                        "ZArchiver me Python calculator code likh" to "ZArchiver Code",
+                    ).forEach { (cmd, label) ->
+                        SuggestionChip(
+                            onClick = { viewModel.submitGoal(cmd) },
+                            label = { Text(label) },
+                        )
+                    }
+                }
+            }
+        }
+
+        // Background Overlay & Voice Switches
+        item {
+            TrbSectionCard(title = "Overlay Pill & Always-On Voice", icon = TrbIcons.RecordVoiceOver) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Floating Dark Tech Pill", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "Shows Planning.../Tapping... & red STOP kill switch above apps",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = settings.floatingOverlayEnabled,
+                        onCheckedChange = { enable ->
+                            if (enable && !RestrictedPermissionHelper.isOverlayPermissionGranted(context)) {
+                                pendingOverlayEnable = true
+                                activeSetupPermission = RestrictedPermissionType.SYSTEM_ALERT_WINDOW
+                            } else {
+                                viewModel.toggleFloatingOverlay(enable)
+                            }
+                        },
+                    )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Background Offline Voice", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "Notification bar voice trigger without cloud APIs",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = settings.backgroundVoiceEnabled,
+                        onCheckedChange = { enable ->
+                            if (enable) {
+                                val hasMic = ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.RECORD_AUDIO,
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (hasMic) {
+                                    viewModel.toggleBackgroundVoice(true)
+                                } else {
+                                    bgVoiceMicLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                }
+                            } else {
+                                viewModel.toggleBackgroundVoice(false)
+                            }
+                        },
+                    )
+                }
+            }
+        }
+
+        // Live Execution Timeline
+        item {
+            TrbSectionCard(
+                title = "Live Execution Timeline",
+                subtitle = artemis.statusBanner,
+                icon = TrbIcons.Terminal,
+            ) {
+                if (artemis.plannerStepsPreview.isNotEmpty()) {
+                    Text(
+                        text = "ADK Sub-goals: ${artemis.plannerStepsPreview.joinToString(" → ")}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                }
+                if (artemis.events.isEmpty()) {
+                    Text(
+                        "No steps executed yet. Send a command or pick a Routine.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+
+        items(artemis.events.reversed(), key = { it.id }) { ev ->
+            Surface(
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary),
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                ev.actor,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            Text(ev.summary, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    RiskBadge(ev.riskLevel)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompactStatusChip(
+    label: String,
+    active: Boolean,
+    onClick: () -> Unit,
+) {
+    AssistChip(
+        onClick = onClick,
+        leadingIcon = {
+            Icon(
+                imageVector = Icons.Filled.CheckCircle,
+                contentDescription = null,
+                tint = if (active) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(16.dp),
+            )
+        },
+        label = {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        },
+    )
+}

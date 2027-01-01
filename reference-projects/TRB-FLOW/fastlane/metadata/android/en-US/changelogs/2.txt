@@ -1,0 +1,6 @@
+v2.0.0 (Build 2) — Multi-ABI Crash Fix & JARVIS Phone OS Upgrade
+- CRITICAL FIX (32-bit armeabi-v7a): Restored armeabi-v7a/librnllama.so and libvosk.so previously stripped by packaging exclusions, resolving startup and inference crashes on 32-bit devices. Added strict 32-bit RAM/context safety caps (ctx 512-1024, batch 64, max 450 MB GGUF + pre-load RAM check).
+- CRITICAL FIX (MediaTek arm64-v8a — Lenovo Tab P12 & Vivo T4x): Restored all arm64-v8a librnllama variants (v8, v8_2, dotprod, i8mm), enforced CPU-safe n_gpu_layers=0 defaults to prevent Mali GPU driver crashes, and capped big.LITTLE MediaTek inference threads (2-4).
+- Added Gradle ABI Split APKs (arm64-v8a, armeabi-v7a, x86_64, universal) and hardened LocalGgufRuntime against UnsatisfiedLinkError / OutOfMemoryError with automatic fallback to the offline command router.
+- Added responsive tablet layouts for large screens (Lenovo Tab P12 portrait & landscape).
+- Upgraded agent core with ARTEMIS UI tree pruning + ML Kit OCR fallback, ADK Planner/Executor/Verifier, local A2A JSON-RPC 2.0 server, and Dark Tech Studio UI.

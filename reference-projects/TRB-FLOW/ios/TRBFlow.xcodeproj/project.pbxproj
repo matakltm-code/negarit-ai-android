@@ -1,0 +1,174 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		AA0100012C00000100000001 /* TRBFlowApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0200012C00000100000001 /* TRBFlowApp.swift */; };
+		AA0100022C00000100000001 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0200022C00000100000001 /* ContentView.swift */; };
+		AA0100032C00000100000001 /* LocalGgufBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0200032C00000100000001 /* LocalGgufBridge.swift */; };
+		AA0100042C00000100000001 /* OfflineCommandRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0200042C00000100000001 /* OfflineCommandRouter.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		AA0200012C00000100000001 /* TRBFlowApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TRBFlowApp.swift; sourceTree = "<group>"; };
+		AA0200022C00000100000001 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
+		AA0200032C00000100000001 /* LocalGgufBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalGgufBridge.swift; sourceTree = "<group>"; };
+		AA0200042C00000100000001 /* OfflineCommandRouter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfflineCommandRouter.swift; sourceTree = "<group>"; };
+		AA0200052C00000100000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		AA0300012C00000100000001 /* TRBFlow.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = TRBFlow.app; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		AA0400012C00000100000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		AA0500012C00000100000001 = {
+			isa = PBXGroup;
+			children = (
+				AA0500022C00000100000001 /* TRBFlow */,
+				AA0500032C00000100000001 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		AA0500022C00000100000001 /* TRBFlow */ = {
+			isa = PBXGroup;
+			children = (
+				AA0200012C00000100000001 /* TRBFlowApp.swift */,
+				AA0200022C00000100000001 /* ContentView.swift */,
+				AA0200032C00000100000001 /* LocalGgufBridge.swift */,
+				AA0200042C00000100000001 /* OfflineCommandRouter.swift */,
+				AA0200052C00000100000001 /* Info.plist */,
+			);
+			path = TRBFlow;
+			sourceTree = "<group>";
+		};
+		AA0500032C00000100000001 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				AA0300012C00000100000001 /* TRBFlow.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		AA0600012C00000100000001 /* TRBFlow */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = AA0700012C00000100000001 /* Build configuration list for PBXNativeTarget "TRBFlow" */;
+			buildPhases = (
+				AA0800012C00000100000001 /* Sources */,
+				AA0400012C00000100000001 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = TRBFlow;
+			productName = TRBFlow;
+			productReference = AA0300012C00000100000001 /* TRBFlow.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		AA0900012C00000100000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1540;
+				LastUpgradeCheck = 1540;
+			};
+			buildConfigurationList = AA0700022C00000100000001 /* Build configuration list for PBXProject "TRBFlow" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = AA0500012C00000100000001;
+			productRefGroup = AA0500032C00000100000001 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				AA0600012C00000100000001 /* TRBFlow */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		AA0800012C00000100000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA0100012C00000100000001 /* TRBFlowApp.swift in Sources */,
+				AA0100022C00000100000001 /* ContentView.swift in Sources */,
+				AA0100032C00000100000001 /* LocalGgufBridge.swift in Sources */,
+				AA0100042C00000100000001 /* OfflineCommandRouter.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		AA0A00012C00000100000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_IDENTITY = "";
+				CODE_SIGNING_ALLOWED = NO;
+				CODE_SIGNING_REQUIRED = NO;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				INFOPLIST_FILE = TRBFlow/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 2.0.0;
+				CURRENT_PROJECT_VERSION = 2;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.hackoilll000.trbflow.ios;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		AA0700012C00000100000001 /* Build configuration list for PBXNativeTarget "TRBFlow" */ = {
+			isa = XCBuildConfigurationList;
+			buildConfigurations = (
+				AA0A00012C00000100000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		AA0700022C00000100000001 /* Build configuration list for PBXProject "TRBFlow" */ = {
+			isa = XCBuildConfigurationList;
+			buildConfigurations = (
+				AA0A00012C00000100000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = AA0900012C00000100000001 /* Project object */;
+}
