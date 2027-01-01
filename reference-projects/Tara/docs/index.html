@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tara AI assistant for Android: free and open source</title>
+<meta name="description" content="Tara is a free AI voice assistant for Android. Say it, and she opens, taps, types and books in your own apps. Open source, no account, made in India.">
+<link rel="canonical" href="https://akhileshchandaluri.github.io/Tara/">
+<link rel="icon" type="image/png" sizes="192x192" href="images/icon.png">
+<meta property="og:site_name" content="Tara">
+<meta property="og:url" content="https://akhileshchandaluri.github.io/Tara/">
+<meta property="og:title" content="Say it. She does it on your Android phone.">
+<meta property="og:description" content="Tara is a free, open-source assistant that uses your Android apps for you. Your voice stays on your phone.">
+<meta property="og:image" content="https://raw.githubusercontent.com/akhileshchandaluri/Tara/main/docs/images/social.png">
+<meta property="og:type" content="website">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#0b2236">
+<link rel="stylesheet" href="look.css">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","name":"Tara","alternateName":["Tara AI assistant for Android","Tara for Android"],"url":"https://akhileshchandaluri.github.io/Tara/"},{"@type":"SoftwareApplication","name":"Tara","description":"Tara is a free AI voice assistant for Android. Say it, and she opens, taps, types and books in your own apps. Open source, no account, made in India.","applicationCategory":"UtilitiesApplication","operatingSystem":"Android 9 and newer","url":"https://akhileshchandaluri.github.io/Tara/","downloadUrl":"https://github.com/akhileshchandaluri/Tara/releases/latest","image":"https://raw.githubusercontent.com/akhileshchandaluri/Tara/main/docs/images/social.png","license":"https://www.apache.org/licenses/LICENSE-2.0","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"INR"},"author":{"@type":"Person","name":"Akhilesh Chandaluri","url":"https://github.com/akhileshchandaluri"},"sameAs":["https://github.com/akhileshchandaluri/Tara","https://youtu.be/hHLtC_eJZXw"],"alternateName":["Tara AI assistant","Tara for Android","Tara voice assistant"]},{"@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Android says “Restricted setting”","acceptedAnswer":{"@type":"Answer","text":"Android is stricter with apps that don't come from a store. Open Tara's app info, tap the three dots at the top, choose “Allow restricted settings”, and turn the switch on again. Tara shows you the way when it happens."}},{"@type":"Question","name":"Google Play Protect or Samsung blocks her","acceptedAnswer":{"@type":"Answer","text":"Play Protect stops many apps from outside the Play Store that ask for screen access, and Tara needs that to press buttons for you. Samsung's Auto Blocker stops every app from outside a store. The readme explains both, and what turning them off means."}},{"@type":"Question","name":"Which Tara is this?","acceptedAnswer":{"@type":"Answer","text":"Several AI products are called Tara, among them ixigo's TARA for travel and Tata CLiQ's TARA for shopping. This one is the free, open-source voice assistant for Android by Akhilesh Chandaluri, and she has nothing to do with the others."}},{"@type":"Question","name":"Is this Skydive for Android?","acceptedAnswer":{"@type":"Answer","text":"It isn't OpenAI's Skydive, which runs on Macs and on Windows and is part of ChatGPT. Tara was inspired by it, is built for Android and has nothing to do with OpenAI. What works on Android today compares her with the other apps of this kind."}},{"@type":"Question","name":"Does she need the internet or an AI account?","acceptedAnswer":{"@type":"Answer","text":"For everyday things, no: opening, tapping, scrolling, alarms, messages, film tickets and orders. With a free key from FreeAI, a separate service that isn't part of Tara, she also answers questions, draws and thinks through long errands."}},{"@type":"Question","name":"What doesn't work yet?","acceptedAnswer":{"@type":"Answer","text":"Names are the hardest for her. In the first test with a real voice she got 54 of 62 words right. And we have tried her on only one phone model ourselves, a Galaxy S22+. If something doesn't work on yours, please tell us."}}]}]}</script>
+</head>
+<body data-sky="night">
+
+<header class="top" data-sky-of="night">
+  <img src="images/hero.webp" width="1280" height="720" alt="Two eyes open in a dark hall. A phone as tall as a door lights up behind them, and Tara, a smiling golden star, comes out of it.">
+  <div class="wide intro">
+    <h1>Say it. She does it on your phone.</h1>
+    <p>Tara is a free AI voice assistant for Android that works inside your apps. She taps, types, scrolls and books for you, and she stops at Pay. Your voice stays on the phone. Inspired by ChatGPT's Skydive, built for Android.</p>
+    <div class="get">
+      <a class="button" data-get href="https://github.com/akhileshchandaluri/Tara/releases/latest">Download for Android</a>
+      <a class="button film-link" href="https://youtu.be/hHLtC_eJZXw">Watch the film</a>
+      <span class="small">Free and open source. <span data-size>113 MB</span>, Android 9 and newer, no account.</span>
+    </div>
+    <p class="inside" id="inside" hidden>You're in <span id="whose">an app</span>'s own little browser. If the download doesn't start here, <a id="outside" href="https://akhileshchandaluri.github.io/Tara/">open this page in your real browser</a>, or tap the three dots at the top and look for “Open in browser”.</p>
+  </div>
+</header>
+
+<main>
+<section data-sky-of="dawn"><div class="wide hour">
+  <div><p class="clock">6:30 in the morning</p><p class="said">“Remind me to… call the bank at five.”</p>
+  <p>You may think in the middle of a sentence. Tara listens to your words, not to a clock, so she knows when you're done and when you aren't. And she knows how names in India sound: Karthik, Kartik and Carthick are one person to her.</p></div>
+</div></section>
+
+<section data-sky-of="noon"><div class="wide hour">
+  <div><p class="clock">12 noon</p><p class="said">“Book two tickets for tomorrow, 12 pm.”</p>
+  <p>One sentence, nine steps, 23 seconds, in the real BookMyShow. Every word turns golden once it's done. Then “make it four tickets”, and she changes it without starting over. The last button says Pay, and that one is yours.</p></div>
+  <img class="film" loading="lazy" src="images/booking.webp" width="1200" height="675" alt="One long sentence turns golden word by word while Tara goes through BookMyShow and stops at Pay">
+</div></section>
+
+<section data-sky-of="noon"><div class="wide hour">
+  <div><p class="clock">4 in the afternoon</p><p class="said">“Show me how to turn on dark mode.”</p>
+  <p>Sometimes you don't want it done, you want to learn it. Then she only points. A ring around the next button, your finger, and on to the next one. Made for parents and grandparents, and for every app you've just installed.</p></div>
+  <img class="film" loading="lazy" src="images/guide.webp" width="2000" height="1250" alt="Tara puts a ring around Display and touch, then around the switch beside Dark theme, and then the phone is dark">
+</div></section>
+
+<section data-sky-of="evening"><div class="wide hour tall">
+  <div><p class="clock">7 in the evening</p><p class="said">“Play chess for me.”</p>
+  <p>She sees the board, thinks and moves. 23 moves later it was checkmate, against the computer on Chess.com. She doesn't play rated games against people, because that would be cheating.</p></div>
+  <img class="film" loading="lazy" src="images/chess.webp" alt="Tara plays against the computer on Chess.com until it says checkmate">
+</div></section>
+
+<section data-sky-of="evening"><div class="wide hour tall turn">
+  <div><p class="clock">8:30 in the evening</p><p class="said">“Draw a sailing boat at sunset.”</p>
+  <p>Line by line, while you watch. Then “add a red balloon”, if you like.</p></div>
+  <img class="film" loading="lazy" src="images/drawing.webp" alt="A sailing boat at sunset appears line by line">
+</div></section>
+
+<section data-sky-of="night"><div class="wide hour tall">
+  <div><p class="clock">11 at night</p><p class="said">“It's too dark in here.”</p>
+  <p>And the torch is on, a tenth of a second later. There are no commands to learn. Say it the way you'd say it to a friend.</p></div>
+  <img class="film" loading="lazy" src="images/little.webp" alt="Open calculator, open Play Store, it's too dark in here, volume 40 percent, each done at once">
+</div></section>
+
+<section data-sky-of="night"><div class="wide">
+  <h2>What she never does</h2>
+  <ul class="rules">
+    <li><b>Pay</b><span>Pay, Place order, Subscribe: she gets everything ready and leaves that button to you.</span></li>
+    <li><b>Type a password</b><span>On a page with a password, a code or a card number she types nothing at all.</span></li>
+    <li><b>Go near your bank</b><span>She stays out of banking, payment and password apps.</span></li>
+    <li><b>Send without asking</b><span>You see exactly what goes out, and to whom, and say yes.</span></li>
+    <li><b>Give your voice away</b><span>Speech is understood inside the app, without internet. The exception is an old or very small phone that can't do it. <a href="https://github.com/akhileshchandaluri/Tara/blob/main/PRIVACY.md">Everything in detail</a></span></li>
+  </ul>
+</div></section>
+
+<section id="get" data-sky-of="dawn"><div class="wide">
+  <h2>Get her in two minutes</h2>
+  <div class="grab">
+  <ol class="steps">
+    <li>Open this page on your phone and tap <b>Download for Android</b>. Android asks once whether your browser may install apps.</li>
+    <li>Open Tara. She asks for the microphone, the screen and your notifications, one page each, and shows what to tap on your phone. You can skip any of them.</li>
+    <li>Talk. In Settings she can get used to your voice in a minute.</li>
+  </ol>
+  <figure class="scan"><img src="images/qr.svg" width="220" height="220" loading="lazy" alt="QR code that opens this page"><figcaption>Reading this on a computer? Point your phone's camera here.</figcaption></figure>
+  </div>
+  <p class="get" style="margin-top:30px"><a class="button" data-get href="https://github.com/akhileshchandaluri/Tara/releases/latest">Download for Android</a> <a class="button film-link" id="pass" href="https://wa.me/?text=Tara%20does%20things%20on%20your%20Android%20phone%20when%20you%20say%20them.%20Free%2C%20open%20source%20and%20made%20in%20India%3A%20https%3A%2F%2Fakhileshchandaluri.github.io%2FTara%2F">Send her to a friend</a> <a href="https://github.com/akhileshchandaluri/Tara">See the code on GitHub</a></p>
+  <p class="small like">Do you like her? <a href="https://github.com/akhileshchandaluri/Tara">Give her a star on GitHub</a>. It takes a second, and it helps others find her.</p>
+  <div style="margin-top:44px">
+    <details><summary>Android says “Restricted setting”</summary><p>Android is stricter with apps that don't come from a store. Open Tara's app info, tap the three dots at the top, choose “Allow restricted settings”, and turn the switch on again. Tara shows you the way when it happens.</p></details>
+    <details><summary>Google Play Protect or Samsung blocks her</summary><p>Play Protect stops many apps from outside the Play Store that ask for screen access, and Tara needs that to press buttons for you. Samsung's Auto Blocker stops every app from outside a store. The <a href="https://github.com/akhileshchandaluri/Tara#get-her-on-your-phone">readme</a> explains both, and what turning them off means.</p></details>
+    <details><summary>Which Tara is this?</summary><p>Several AI products are called Tara, among them ixigo's TARA for travel and Tata CLiQ's TARA for shopping. This one is the free, open-source voice assistant for Android by Akhilesh Chandaluri, and she has nothing to do with the others.</p></details>
+    <details><summary>Is this Skydive for Android?</summary><p>It isn't OpenAI's Skydive, which runs on Macs and on Windows and is part of ChatGPT. Tara was inspired by it, is built for Android and has nothing to do with OpenAI. <a href="skydive-for-android">What works on Android today</a> compares her with the other apps of this kind.</p></details>
+    <details><summary>Does she need the internet or an AI account?</summary><p>For everyday things, no: opening, tapping, scrolling, alarms, messages, film tickets and orders. With a free key from FreeAI, a separate service that isn't part of Tara, she also answers questions, draws and thinks through long errands.</p></details>
+    <details><summary>What doesn't work yet?</summary><p>Names are the hardest for her. In the first test with a real voice she got 54 of 62 words right. And we have tried her on only one phone model ourselves, a Galaxy S22+. If something doesn't work on yours, <a href="https://github.com/akhileshchandaluri/Tara/issues/new/choose">please tell us</a>.</p></details>
+  </div>
+</div></section>
+</main>
+
+<footer data-sky-of="night"><div class="wide">
+  <p>Made in India by <a href="https://github.com/akhileshchandaluri">Akhilesh Chandaluri</a>. Free under the Apache License 2.0.</p>
+  <p><a href="skydive-for-android">Skydive for Android: what works today</a></p>
+  <p><a href="control-android-phone-by-voice">Control your Android phone by voice: 3 ways that work</a></p>
+  <p>Names of apps belong to their owners, and Tara isn't connected to any of them. This page counts nobody and keeps nothing.</p>
+  <p><a href="https://www.opensourcealternatives.to"><img src="badge-osa.svg" alt="As seen on Open Source Alternatives" width="270" height="20" loading="lazy"></a></p>
+</div></footer>
+
+<script src="page.js"></script>
+</body>
+</html>

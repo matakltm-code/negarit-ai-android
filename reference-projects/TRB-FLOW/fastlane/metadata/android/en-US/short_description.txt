@@ -1,0 +1,1 @@
+100% offline AI agent & GGUF LLM runner for Android — zero keys, zero cloud.

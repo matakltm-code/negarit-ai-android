@@ -1,0 +1,26 @@
+TRB Flow (JARVIS Phone OS) is a 100% free, zero-cloud, open-source autonomous Android AI agent and on-device GGUF runner created by Ayush Mondal (TRB FireOps / @trbfireops).
+
+Turn plain natural-language voice or text commands into reliable multi-step Android actions without API keys, subscriptions, or telemetry.
+
+KEY CAPABILITIES (v2.0.0)
+• Zero-Cost Local AI Brain: Run quantized GGUF models directly on-device via embedded llama.cpp (Qwen 2.5, Gemma, SmolLM2) or connect a local Termux llama-server / Ollama bridge at http://127.0.0.1:11434/v1.
+• ARTEMIS + ADK Execution Engine: Combines dynamic Accessibility UI tree pruning (<800 tokens), offline ML Kit OCR fallback, Flash fast mode, and Pro multi-step Planner / Executor / Verifier workflows.
+• Offline Voice & Wake Words: Powered by Alpha Cephei Vosk offline speech models (Indian English, Hindi, US English) with customizable wake words.
+• Local A2A Protocol Server: Toggleable Ktor JSON-RPC 2.0 endpoint on 127.0.0.1:8765 exposing /.well-known/agent.json and tasks/send for Termux or LAN agent delegation.
+• Safety & Privacy Guardrails: Hard-blocks banking, UPI/payment apps (PhonePe, Paytm, GPay, BHIM), password managers, and lock screens; masks password inputs; enforces Human-in-the-Loop confirmation; and includes a Volume Down + floating red STOP emergency kill switch.
+• 8x Parallel Range Downloader & Repo Scanner: High-speed chunked GGUF/voice pack downloads with SHA-256 verification and GitHub/GitLab/Codeberg release discovery.
+• Sculpted 3D AI Cursor Overlay: Real-time draggable Dark Tech status pill and animated pointer overlay.
+
+SUPPORTED ANDROID ABIs & HARDENING
+• arm64-v8a (Full llama.cpp ARMv8 / v8.2 / dotprod / i8mm + MediaTek Dimensity CPU-safe n_gpu_layers=0 tuning & 12.7" tablet layouts)
+• armeabi-v7a (Restored 32-bit librnllama.so & libvosk.so with strict 450 MB / 512-1024 ctx / batch-64 memory safety)
+• x86_64 (Chromebooks, emulators & Android-x86)
+• Universal APK supporting Android 7.0 (API 24) to Android 16+ (API 37)
+
+PRIVACY GUARANTEE
+Zero analytics, zero telemetry, zero ads, zero mandatory cloud APIs. Your UI trees, voice audio, prompts, and SQLite audit logs stay strictly on your device.
+
+Links:
+• GitHub: https://github.com/hackoilll000/TRB-FLOW
+• Creator Website: https://ayushmondal.cyou
+• YouTube: https://www.youtube.com/@trbfireops

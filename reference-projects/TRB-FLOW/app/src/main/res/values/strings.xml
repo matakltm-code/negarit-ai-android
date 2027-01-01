@@ -1,0 +1,36 @@
+<resources>
+    <string name="app_name">JARVIS Phone OS</string>
+    <string name="app_subtitle">Offline Autonomous Android Agent</string>
+    <string name="accessibility_service_label">JARVIS Phone OS Engine</string>
+    <string name="accessibility_service_description">Allows JARVIS Phone OS to extract compact UI trees, fall back to offline OCR coordinates, execute multi-step actions, and intercept Volume Down as an instant Emergency Kill Switch. Sensitive banking/UPI/password apps and password fields are strictly blocked.</string>
+    <string name="notif_channel_capture_name">Screen Observation Session</string>
+    <string name="notif_channel_capture_desc">Visible indicator while JARVIS observes screen text via local OCR with your permission.</string>
+    <string name="notif_capture_title">JARVIS Screen OCR Active</string>
+    <string name="notif_capture_text">Tap Stop or press Volume Down to abort automation immediately.</string>
+    <string name="notif_channel_download_name">Model Downloads</string>
+    <string name="notif_channel_download_desc">Shows live progress while downloading local GGUF models.</string>
+    <string name="notif_download_title">Downloading Offline GGUF Model</string>
+    <string name="notif_download_complete">Offline GGUF model ready</string>
+    <string name="notif_channel_voice_name">Offline Voice Control</string>
+    <string name="notif_channel_voice_desc">Visible indicator while JARVIS listens offline for commands.</string>
+    <string name="notif_voice_title">JARVIS Offline Voice Listening</string>
+    <string name="notif_voice_subtitle">Speak a multi-step Android command — 100% offline.</string>
+    <string name="notif_voice_paused">JARVIS Voice Paused</string>
+    <string name="notif_channel_overlay_name">JARVIS Floating Status Pill</string>
+    <string name="notif_channel_overlay_desc">Keeps the draggable Dark Tech control pill and red STOP abort switch visible across apps.</string>
+    <string name="notif_overlay_title">JARVIS Overlay Pill Active</string>
+    <string name="notif_overlay_text">Shows live Planning/Tapping status and Emergency STOP across apps.</string>
+    <string name="overlay_ready_label">JARVIS • Ready</string>
+    <string name="overlay_status_format">JARVIS • %1$s</string>
+    <string name="overlay_mic_btn"> MIC </string>
+    <string name="overlay_stop_btn"> STOP </string>
+    <string name="overlay_stopped_label">JARVIS • STOPPED</string>
+    <string name="action_stop">Stop</string>
+    <string name="action_confirm">Approve</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_pause">Pause</string>
+    <string name="action_resume">Resume</string>
+    <string name="emergency_stop_label">Emergency Kill Switch</string>
+    <string name="firebase_declined_notice">JARVIS Phone OS operates 100% free and offline using embedded llama.cpp GGUF models or a local OpenAI-compatible bridge at 127.0.0.1:11434/v1.</string>
+    <string name="qs_tile_voice_label">JARVIS Voice</string>
+</resources>
