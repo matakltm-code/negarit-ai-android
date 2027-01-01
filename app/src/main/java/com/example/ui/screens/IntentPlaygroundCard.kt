@@ -99,7 +99,7 @@ fun IntentPlaygroundCard(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Surface(
-                        shape = CircleShape,
+                        shape = RoundedCornerShape(14.dp),
                         color = if (featureGates.isSlmReady) {
                             MaterialTheme.colorScheme.primaryContainer
                         } else {
@@ -114,14 +114,14 @@ fun IntentPlaygroundCard(
                             }
                         ),
                         modifier = Modifier
-                            .clip(CircleShape)
+                            .clip(RoundedCornerShape(14.dp))
                             .clickable(enabled = !featureGates.isSlmReady) {
                                 onBadgeClickWhenLocked()
                             }
                             .testTag("badge_tier2_slm_gate")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
@@ -147,7 +147,8 @@ fun IntentPlaygroundCard(
                                 } else {
                                     MaterialTheme.colorScheme.onSecondaryContainer
                                 },
-                                maxLines = 1,
+                                maxLines = 2,
+                                softWrap = true,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }

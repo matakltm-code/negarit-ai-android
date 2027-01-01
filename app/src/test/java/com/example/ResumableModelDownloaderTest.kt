@@ -364,4 +364,57 @@ class ResumableModelDownloaderTest {
         assertFalse(layout.partFile(entry.id).exists())
         assertFalse(layout.modelFile(entry.id).exists())
     }
+
+    @Test
+    fun download_blocksPlaceholderHostWithoutNetworkCall() = runTest {
+        val payload = "placeholder".toByteArray()
+        val entry = sampleEntry(
+            payload = payload,
+            url = "https://models.negarit.local/slm/gemma-3-270m-compact.tflite"
+        )
+
+        val downloader = ResumableModelDownloader(
+            context = context,
+            layout = layout,
+            registryMigrator = migrator,
+            client = client,
+            constraintChecker = allowAllConstraints,
+            allowLoopbackHttpForTest = false
+        )
+
+        val result = downloader.download(
+            entry = entry,
+            wifiOnly = false,
+            isCancelled = { false },
+            onState = {}
+        )
+
+        assertTrue(result is DownloadState.Failed)
+        val message = (result as DownloadState.Failed).message
+        assertTrue("Expected guidance for unconfigured host, got: $message", message.contains("Set HTTPS URL", ignoreCase = true))
+        assertFalse("Should not surface raw UnknownHostException", message.contains("Unable to resolve host", ignoreCase = true))
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun formatDownloadError_mapsCommonNetworkExceptions() {
+        val url = "https://cdn.example.org/models/gemma.task"
+        val unknownHost = ResumableModelDownloader.formatDownloadError(
+            java.net.UnknownHostException("Unable to resolve host \"cdn.example.org\""),
+            url
+        )
+        assertEquals("Cannot reach cdn.example.org — check internet connection or verify URL", unknownHost)
+
+        val timeout = ResumableModelDownloader.formatDownloadError(
+            java.net.SocketTimeoutException("Read timed out"),
+            url
+        )
+        assertEquals("Connection to cdn.example.org timed out — tap Retry to resume", timeout)
+
+        val ssl = ResumableModelDownloader.formatDownloadError(
+            javax.net.ssl.SSLException("Handshake failed"),
+            url
+        )
+        assertEquals("Secure HTTPS handshake failed with cdn.example.org — check certificate or clock", ssl)
+    }
 }

@@ -3,6 +3,8 @@ package com.example.engine
 import com.example.BuildConfig
 import com.example.model.ModelCatalogEntry
 import com.example.model.ModelKind
+import java.net.URI
+import java.util.Locale
 
 object NegaritModelCatalog {
     private const val PLACEHOLDER_HOST = "https://models.negarit.local/"
@@ -10,9 +12,34 @@ object NegaritModelCatalog {
     val configuredBaseUrl: String
         get() = BuildConfig.MODEL_CATALOG_BASE_URL.trim().trimEnd('/')
 
+    fun extractHost(url: String): String? {
+        val trimmed = url.trim()
+        if (trimmed.isEmpty()) return null
+        return runCatching { URI(trimmed).host?.lowercase(Locale.US) }.getOrNull()
+    }
+
+    /**
+     * Returns true when a URL is blank or points to a non-routable placeholder host
+     * (such as `models.negarit.local`, any `.local`/`.invalid` domain, or `localhost`).
+     */
+    fun isPlaceholderUrl(url: String): Boolean {
+        val host = extractHost(url) ?: return true
+        return host == "models.negarit.local" ||
+            host.endsWith(".negarit.local") ||
+            host.endsWith(".local") ||
+            host.endsWith(".invalid") ||
+            host == "localhost"
+    }
+
+    /** Detects persisted failure messages left over from the old placeholder `.local` host. */
+    fun isStalePlaceholderError(message: String?): Boolean {
+        if (message.isNullOrBlank()) return false
+        return message.contains("negarit.local", ignoreCase = true)
+    }
+
     fun hasConfiguredLiveBaseUrl(baseUrlOverride: String = configuredBaseUrl): Boolean {
         val cleaned = baseUrlOverride.trim()
-        return cleaned.startsWith("https://", ignoreCase = true) && !cleaned.contains("negarit.local", ignoreCase = true)
+        return cleaned.startsWith("https://", ignoreCase = true) && !isPlaceholderUrl(cleaned)
     }
 
     /**
@@ -33,6 +60,46 @@ object NegaritModelCatalog {
         } else {
             "$cleanedBase/$relativePath"
         }
+    }
+
+    fun effectiveDownloadUrl(
+        entry: ModelCatalogEntry,
+        overrideUrl: String? = null,
+        baseUrlOverride: String = configuredBaseUrl
+    ): String {
+        val custom = overrideUrl?.trim().orEmpty()
+        return if (custom.isNotEmpty()) custom else resolveDownloadUrl(entry, baseUrlOverride)
+    }
+
+    /** Returns true only when the resolved URL is HTTPS and does not point to a placeholder host. */
+    fun hasUsableDownloadUrl(
+        entry: ModelCatalogEntry,
+        overrideUrl: String? = null,
+        baseUrlOverride: String = configuredBaseUrl
+    ): Boolean {
+        val url = effectiveDownloadUrl(entry, overrideUrl, baseUrlOverride)
+        return url.startsWith("https://", ignoreCase = true) && !isPlaceholderUrl(url)
+    }
+
+    /**
+     * Validates a user-provided custom model URL.
+     * Returns `null` if blank (clears custom URL) or valid HTTPS; otherwise returns a user-facing error.
+     */
+    fun validateCustomHttpsUrl(raw: String): String? {
+        val cleaned = raw.trim()
+        if (cleaned.isEmpty()) return null
+        if (!cleaned.startsWith("https://", ignoreCase = true)) {
+            return "URL must start with https://"
+        }
+        val uri = runCatching { URI(cleaned) }.getOrNull()
+        val host = uri?.host?.lowercase(Locale.US)
+        if (host.isNullOrBlank() || !host.contains('.')) {
+            return "Enter a valid HTTPS hostname (e.g. https://host.org/model.task)"
+        }
+        if (isPlaceholderUrl(cleaned)) {
+            return "Placeholder .local hosts cannot be reached — enter a live HTTPS URL"
+        }
+        return null
     }
 
     val entries: List<ModelCatalogEntry> = listOf(

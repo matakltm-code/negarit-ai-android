@@ -79,7 +79,9 @@ fun ModelPackCard(
     testButtonLabel: String = "Test",
     testButtonEnabled: Boolean = true,
     testButtonTestTag: String? = null,
-    onTestClick: (() -> Unit)? = null
+    onTestClick: (() -> Unit)? = null,
+    simulatedDemoMode: Boolean = true,
+    hasLiveUrl: Boolean = true
 ) {
     val totalMb = (entry.sizeBytes / (1024.0 * 1024.0))
     val progressFraction = when (state) {
@@ -96,6 +98,7 @@ fun ModelPackCard(
 
     val isReady = state is DownloadState.Ready
     val isSimulatedReady = state is DownloadState.Ready && state.isSimulated
+    val needsUrl = !simulatedDemoMode && !hasLiveUrl && (state is DownloadState.Idle || state is DownloadState.Failed)
     val canDelete = state is DownloadState.Ready || state is DownloadState.Paused || state is DownloadState.Failed
 
     TonalCard(
@@ -134,47 +137,51 @@ fun ModelPackCard(
                 }
                 val hasUpdateAvailable = state is DownloadState.Ready && state.updateAvailableForSha256 != null
                 StatusPill(
-                    text = when (state) {
-                        is DownloadState.Ready -> when {
+                    text = when {
+                        state is DownloadState.Ready -> when {
                             state.isSimulated -> "Ready (Demo)"
                             hasUpdateAvailable -> "Update Available"
                             state.reusedAfterUpdate -> "Reused After Update"
                             state.sha256Verified -> "Verified on Disk"
                             else -> "Ready • Hash Saved"
                         }
-                        is DownloadState.Verifying -> "Verifying..."
-                        is DownloadState.Downloading -> if (state.isSimulated) "Simulating" else "HTTP ${state.httpStatus}"
-                        is DownloadState.Paused -> "Paused"
-                        is DownloadState.Failed -> "Failed"
-                        DownloadState.Idle -> "Not Downloaded"
+                        state is DownloadState.Verifying -> "Verifying..."
+                        state is DownloadState.Downloading -> if (state.isSimulated) "Simulating" else "HTTP ${state.httpStatus}"
+                        state is DownloadState.Paused -> "Paused"
+                        needsUrl -> "URL Required"
+                        state is DownloadState.Failed -> "Failed"
+                        else -> "Not Downloaded"
                     },
-                    containerColor = when (state) {
-                        is DownloadState.Ready -> if (hasUpdateAvailable) {
+                    containerColor = when {
+                        state is DownloadState.Ready -> if (hasUpdateAvailable) {
                             MaterialTheme.colorScheme.secondaryContainer
                         } else {
                             MaterialTheme.colorScheme.primaryContainer
                         }
-                        is DownloadState.Failed -> MaterialTheme.colorScheme.errorContainer
-                        is DownloadState.Downloading -> MaterialTheme.colorScheme.secondaryContainer
+                        needsUrl -> MaterialTheme.colorScheme.secondaryContainer
+                        state is DownloadState.Failed -> MaterialTheme.colorScheme.errorContainer
+                        state is DownloadState.Downloading -> MaterialTheme.colorScheme.secondaryContainer
                         else -> MaterialTheme.colorScheme.surfaceContainerHigh
                     },
-                    contentColor = when (state) {
-                        is DownloadState.Ready -> if (hasUpdateAvailable) {
+                    contentColor = when {
+                        state is DownloadState.Ready -> if (hasUpdateAvailable) {
                             MaterialTheme.colorScheme.onSecondaryContainer
                         } else {
                             MaterialTheme.colorScheme.onPrimaryContainer
                         }
-                        is DownloadState.Failed -> MaterialTheme.colorScheme.onErrorContainer
-                        is DownloadState.Downloading -> MaterialTheme.colorScheme.onSecondaryContainer
+                        needsUrl -> MaterialTheme.colorScheme.onSecondaryContainer
+                        state is DownloadState.Failed -> MaterialTheme.colorScheme.onErrorContainer
+                        state is DownloadState.Downloading -> MaterialTheme.colorScheme.onSecondaryContainer
                         else -> MaterialTheme.colorScheme.onSurfaceVariant
                     },
-                    borderColor = when (state) {
-                        is DownloadState.Ready -> if (hasUpdateAvailable) {
+                    borderColor = when {
+                        state is DownloadState.Ready -> if (hasUpdateAvailable) {
                             MaterialTheme.colorScheme.secondary.copy(alpha = 0.6f)
                         } else {
                             MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
                         }
-                        is DownloadState.Failed -> MaterialTheme.colorScheme.error.copy(alpha = 0.5f)
+                        needsUrl -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)
+                        state is DownloadState.Failed -> MaterialTheme.colorScheme.error.copy(alpha = 0.5f)
                         else -> MaterialTheme.colorScheme.outlineVariant
                     },
                     icon = if (isReady) Icons.Filled.CheckCircle else Icons.Filled.VerifiedUser
@@ -215,24 +222,63 @@ fun ModelPackCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        text = when (state) {
-                            is DownloadState.Downloading -> {
+                        text = when {
+                            state is DownloadState.Downloading -> {
                                 val speed = String.format(Locale.US, "%.1f", state.speedMbps)
                                 val eta = formatEta(state.etaSeconds)
                                 val tag = if (state.isSimulated) "Demo" else if (state.rangeSupported) "HTTP 206" else "HTTP 200"
                                 listOfNotNull("$speed MB/s", eta, tag).joinToString(" • ")
                             }
-                            is DownloadState.Paused -> if (state.isSimulated) "Paused (Demo)" else "Paused • .part saved"
-                            is DownloadState.Verifying -> "Checking SHA-256"
-                            is DownloadState.Ready -> if (isSimulatedReady) "Demo Pack" else "SHA: ${state.sha256Short}"
-                            is DownloadState.Failed -> state.message
-                            DownloadState.Idle -> "Idle"
+                            state is DownloadState.Paused -> if (state.isSimulated) "Paused (Demo)" else "Paused • .part saved"
+                            state is DownloadState.Verifying -> "Checking SHA-256"
+                            state is DownloadState.Ready -> if (isSimulatedReady) "Demo Pack" else "SHA: ${state.sha256Short}"
+                            needsUrl -> "No host set"
+                            state is DownloadState.Failed -> "Error"
+                            else -> "Idle"
                         },
                         style = MonoSmallStyle,
-                        color = if (state is DownloadState.Failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary,
+                        color = when {
+                            needsUrl -> MaterialTheme.colorScheme.onSurfaceVariant
+                            state is DownloadState.Failed -> MaterialTheme.colorScheme.error
+                            else -> MaterialTheme.colorScheme.secondary
+                        },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(start = 8.dp)
+                    )
+                }
+            }
+
+            if (needsUrl) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f))
+                ) {
+                    Text(
+                        text = "No default CDN host is bundled. Tap Set HTTPS URL with a direct .bin/.tflite/.task link, or turn on Simulated Demo above.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                    )
+                }
+            } else if (state is DownloadState.Failed) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f))
+                ) {
+                    Text(
+                        text = state.message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
                     )
                 }
             }
@@ -310,18 +356,29 @@ fun ModelPackCard(
                     when (state) {
                         DownloadState.Idle -> {
                             Button(
-                                onClick = onDownloadOrPause,
+                                onClick = if (needsUrl) onEditUrl else onDownloadOrPause,
                                 shape = CircleShape,
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.primary,
-                                    contentColor = MaterialTheme.colorScheme.onPrimary
+                                    containerColor = if (needsUrl) {
+                                        MaterialTheme.colorScheme.secondary
+                                    } else {
+                                        MaterialTheme.colorScheme.primary
+                                    },
+                                    contentColor = if (needsUrl) {
+                                        MaterialTheme.colorScheme.onSecondary
+                                    } else {
+                                        MaterialTheme.colorScheme.onPrimary
+                                    }
                                 ),
                                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                                 modifier = Modifier
                                     .heightIn(min = 48.dp)
                                     .testTag(primaryTestTag)
                             ) {
-                                Text(text = "Download", style = MaterialTheme.typography.labelLarge)
+                                Text(
+                                    text = if (needsUrl) "Set HTTPS URL" else "Download",
+                                    style = MaterialTheme.typography.labelLarge
+                                )
                             }
                         }
 
@@ -446,18 +503,29 @@ fun ModelPackCard(
 
                         is DownloadState.Failed -> {
                             Button(
-                                onClick = onDownloadOrPause,
+                                onClick = if (needsUrl) onEditUrl else onDownloadOrPause,
                                 shape = CircleShape,
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.primary,
-                                    contentColor = MaterialTheme.colorScheme.onPrimary
+                                    containerColor = if (needsUrl) {
+                                        MaterialTheme.colorScheme.secondary
+                                    } else {
+                                        MaterialTheme.colorScheme.primary
+                                    },
+                                    contentColor = if (needsUrl) {
+                                        MaterialTheme.colorScheme.onSecondary
+                                    } else {
+                                        MaterialTheme.colorScheme.onPrimary
+                                    }
                                 ),
                                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                                 modifier = Modifier
                                     .heightIn(min = 48.dp)
                                     .testTag(primaryTestTag)
                             ) {
-                                Text(text = "Retry", style = MaterialTheme.typography.labelLarge)
+                                Text(
+                                    text = if (needsUrl) "Set HTTPS URL" else "Retry",
+                                    style = MaterialTheme.typography.labelLarge
+                                )
                             }
                         }
                     }

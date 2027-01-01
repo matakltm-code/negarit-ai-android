@@ -42,6 +42,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.engine.NegaritModelCatalog
 import com.example.model.DownloadState
 import com.example.model.FeatureGateState
 import com.example.model.ModelCatalogEntry
@@ -105,13 +106,14 @@ fun ModelManagerScreen(
                 totalAvailableCatalogMb = uiState.totalAvailableCatalogMb
             )
 
+            val hasAnyConfiguredUrl = NegaritModelCatalog.hasConfiguredLiveBaseUrl() || uiState.customUrls.isNotEmpty()
             // Explicit Download Mode & Wi-Fi Policy Card
             TonalCard(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                borderColor = if (uiState.simulatedDemoMode) {
-                    MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f)
-                } else {
-                    MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                borderColor = when {
+                    uiState.simulatedDemoMode -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f)
+                    hasAnyConfiguredUrl -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                    else -> MaterialTheme.colorScheme.outlineVariant
                 }
             ) {
                 Column(
@@ -137,10 +139,13 @@ fun ModelManagerScreen(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = if (uiState.simulatedDemoMode) {
-                                    "Offline preview enabled. Turn off to hit real OkHttp HTTP Range (206/200) downloads."
-                                } else {
-                                    "Live OkHttp downloader active with real SHA-256 verification before atomic rename."
+                                text = when {
+                                    uiState.simulatedDemoMode ->
+                                        "Offline preview enabled. Turn off for live HTTPS downloads (requires a valid model URL)."
+                                    hasAnyConfiguredUrl ->
+                                        "Live HTTPS mode active (OkHttp Range + SHA-256 verification)."
+                                    else ->
+                                        "Live HTTPS mode active — add a direct HTTPS URL on any model card below."
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -152,8 +157,9 @@ fun ModelManagerScreen(
                             colors = SwitchDefaults.colors(
                                 checkedThumbColor = MaterialTheme.colorScheme.onSecondary,
                                 checkedTrackColor = MaterialTheme.colorScheme.secondary,
-                                uncheckedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                                uncheckedTrackColor = MaterialTheme.colorScheme.primary
+                                uncheckedThumbColor = MaterialTheme.colorScheme.outline,
+                                uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                uncheckedBorderColor = MaterialTheme.colorScheme.outline
                             ),
                             modifier = Modifier.testTag("switch_simulated_demo")
                         )
@@ -238,6 +244,8 @@ fun ModelManagerScreen(
                         customUrl = uiState.customUrls[asrEntry.id],
                         extraStatusText = uiState.asrTestStatus,
                         primaryTestTag = "btn_asr_download",
+                        simulatedDemoMode = uiState.simulatedDemoMode,
+                        hasLiveUrl = NegaritModelCatalog.hasUsableDownloadUrl(asrEntry, uiState.customUrls[asrEntry.id]),
                         testButtonLabel = if (uiState.isTestingAsr) "Testing..." else "Test",
                         testButtonEnabled = !uiState.isTestingAsr,
                         testButtonTestTag = "btn_test_asr",
@@ -308,6 +316,8 @@ fun ModelManagerScreen(
                         customUrl = uiState.customUrls[entry.id],
                         extraStatusText = entry.licenseNote,
                         primaryTestTag = tag,
+                        simulatedDemoMode = uiState.simulatedDemoMode,
+                        hasLiveUrl = NegaritModelCatalog.hasUsableDownloadUrl(entry, uiState.customUrls[entry.id]),
                         testButtonLabel = "Test",
                         testButtonEnabled = true,
                         testButtonTestTag = "btn_test_${entry.id}",

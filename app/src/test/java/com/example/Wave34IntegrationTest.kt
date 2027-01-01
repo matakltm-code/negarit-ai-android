@@ -155,6 +155,24 @@ class Wave34IntegrationTest {
         assertTrue(NegaritModelCatalog.hasConfiguredLiveBaseUrl("https://cdn.example.org"))
         assertFalse(NegaritModelCatalog.hasConfiguredLiveBaseUrl("https://models.negarit.local"))
         assertFalse(NegaritModelCatalog.hasConfiguredLiveBaseUrl("http://cdn.example.org"))
+
+        assertTrue(NegaritModelCatalog.isPlaceholderUrl(""))
+        assertTrue(NegaritModelCatalog.isPlaceholderUrl("https://models.negarit.local/asr/am.bin"))
+        assertTrue(NegaritModelCatalog.isPlaceholderUrl("https://foo.local/model.task"))
+        assertTrue(NegaritModelCatalog.isPlaceholderUrl("https://localhost/model.task"))
+        assertFalse(NegaritModelCatalog.isPlaceholderUrl("https://cdn.example.org/model.task"))
+
+        assertFalse(NegaritModelCatalog.hasUsableDownloadUrl(placeholderEntry, baseUrlOverride = ""))
+        assertTrue(NegaritModelCatalog.hasUsableDownloadUrl(placeholderEntry, overrideUrl = "https://cdn.example.org/am.bin", baseUrlOverride = ""))
+        assertFalse(NegaritModelCatalog.hasUsableDownloadUrl(placeholderEntry, overrideUrl = "http://cdn.example.org/am.bin", baseUrlOverride = ""))
+
+        assertEquals(null, NegaritModelCatalog.validateCustomHttpsUrl(""))
+        assertEquals(null, NegaritModelCatalog.validateCustomHttpsUrl("https://cdn.example.org/models/gemma.task"))
+        assertTrue(NegaritModelCatalog.validateCustomHttpsUrl("http://cdn.example.org/gemma.task")!!.contains("https://"))
+        assertTrue(NegaritModelCatalog.validateCustomHttpsUrl("https://models.negarit.local/gemma.task")!!.contains(".local"))
+
+        assertTrue(NegaritModelCatalog.isStalePlaceholderError("Unable to resolve host \"models.negarit.local\""))
+        assertFalse(NegaritModelCatalog.isStalePlaceholderError("Connection timed out"))
     }
 
     @Test

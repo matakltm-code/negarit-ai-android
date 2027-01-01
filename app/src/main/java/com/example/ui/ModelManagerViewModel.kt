@@ -102,12 +102,18 @@ class ModelManagerViewModel(
         report: ModelReconciliationReport,
         simulatedModeOverride: Boolean? = null
     ) {
+        val stalePlaceholderIds = mutableListOf<String>()
         _modelState.update { current ->
             val mergedStates = current.states.toMutableMap()
             report.statesByModelId.forEach { (id, state) ->
                 val existing = mergedStates[id]
                 if (existing !is DownloadState.Downloading && existing !is DownloadState.Verifying) {
-                    mergedStates[id] = state
+                    if (state is DownloadState.Failed && NegaritModelCatalog.isStalePlaceholderError(state.message)) {
+                        mergedStates[id] = DownloadState.Idle
+                        stalePlaceholderIds.add(id)
+                    } else {
+                        mergedStates[id] = state
+                    }
                 }
             }
             current.copy(
@@ -119,6 +125,16 @@ class ModelManagerViewModel(
                 lastReconcileTrigger = report.trigger,
                 freeStorageLabel = formatFreeStorage(container.downloader.availableStorageBytes())
             )
+        }
+        if (stalePlaceholderIds.isNotEmpty()) {
+            scope.launch {
+                stalePlaceholderIds.forEach { modelId ->
+                    val preservedUrl = report.customUrls[modelId]
+                        ?: _modelState.value.customUrls[modelId].orEmpty()
+                    container.modelRegistryMigrator.removeEntry(modelId, preserveCustomUrl = preservedUrl)
+                    container.preferencesRepository.removeModelRecord(modelId, preserveCustomUrl = preservedUrl)
+                }
+            }
         }
     }
 
@@ -135,15 +151,37 @@ class ModelManagerViewModel(
     fun setSimulatedDemoMode(enabled: Boolean) {
         scope.launch {
             container.preferencesRepository.setSimulatedDemoModels(enabled)
-            _modelState.update {
-                it.copy(
+            val clearedIds = mutableListOf<String>()
+            _modelState.update { current ->
+                val updatedStates = if (enabled) {
+                    current.states.mapValues { (id, st) ->
+                        if (st is DownloadState.Failed && NegaritModelCatalog.isStalePlaceholderError(st.message)) {
+                            clearedIds.add(id)
+                            DownloadState.Idle
+                        } else {
+                            st
+                        }
+                    }
+                } else {
+                    current.states
+                }
+                val hasAnyLive = NegaritModelCatalog.hasConfiguredLiveBaseUrl() || current.customUrls.isNotEmpty()
+                current.copy(
                     simulatedDemoMode = enabled,
-                    modelFeedback = if (enabled) {
-                        "Simulated Demo enabled — downloads run offline without hitting remote URLs."
-                    } else {
-                        "Live OkHttp mode enabled — uses HTTP Range (206/200), Retry-After, storage guards & SHA-256."
+                    states = updatedStates,
+                    modelFeedback = when {
+                        enabled -> "Simulated Demo enabled — downloads run offline without hitting remote URLs."
+                        hasAnyLive -> "Live HTTPS mode enabled — uses OkHttp Range (206/200) and SHA-256 verification."
+                        else -> "Live HTTPS mode enabled — tap Set HTTPS URL on a model card to configure a direct download link."
                     }
                 )
+            }
+            if (clearedIds.isNotEmpty()) {
+                clearedIds.forEach { modelId ->
+                    val preservedUrl = _modelState.value.customUrls[modelId].orEmpty()
+                    container.modelRegistryMigrator.removeEntry(modelId, preserveCustomUrl = preservedUrl)
+                    container.preferencesRepository.removeModelRecord(modelId, preserveCustomUrl = preservedUrl)
+                }
             }
         }
     }
@@ -154,25 +192,39 @@ class ModelManagerViewModel(
 
     fun updateCustomModelUrl(modelId: String, url: String) {
         val cleaned = url.trim()
+        val validationError = NegaritModelCatalog.validateCustomHttpsUrl(cleaned)
+        if (validationError != null) {
+            _modelState.update { it.copy(modelFeedback = validationError) }
+            return
+        }
         scope.launch {
             container.modelRegistryMigrator.updateCustomUrl(modelId, cleaned)
             val existing = container.preferencesRepository.loadModelRecords()[modelId]
-            container.preferencesRepository.saveModelRecord(
-                modelId,
-                (existing ?: PersistedModelRecord(status = "idle")).copy(customUrl = cleaned)
+            val shouldResetFailure = existing?.status == "failed"
+            val updatedRecord = (existing ?: PersistedModelRecord(status = "idle")).copy(
+                status = if (shouldResetFailure) "idle" else (existing?.status ?: "idle"),
+                errorMessage = if (shouldResetFailure) "" else (existing?.errorMessage ?: ""),
+                customUrl = cleaned
             )
+            container.preferencesRepository.saveModelRecord(modelId, updatedRecord)
             _modelState.update { state ->
                 val updatedUrls = if (cleaned.isEmpty()) {
                     state.customUrls - modelId
                 } else {
                     state.customUrls + (modelId to cleaned)
                 }
+                val updatedStates = if (state.states[modelId] is DownloadState.Failed) {
+                    state.states + (modelId to DownloadState.Idle)
+                } else {
+                    state.states
+                }
                 state.copy(
                     customUrls = updatedUrls,
+                    states = updatedStates,
                     modelFeedback = if (cleaned.isEmpty()) {
-                        "Reset endpoint URL to catalog default."
+                        "Cleared custom URL. Add a live HTTPS endpoint or turn on Simulated Demo."
                     } else {
-                        "Saved HTTPS endpoint for $modelId."
+                        "Saved HTTPS endpoint for $modelId — ready to download."
                     }
                 )
             }
@@ -308,6 +360,15 @@ class ModelManagerViewModel(
         wifiOnly: Boolean,
         forceUpdate: Boolean = false
     ) {
+        if (!NegaritModelCatalog.hasUsableDownloadUrl(entry, customUrl)) {
+            _modelState.update {
+                it.copy(
+                    modelFeedback = "No live HTTPS URL configured for ${entry.displayName}. Tap Set HTTPS URL to enter a direct link, or enable Simulated Demo."
+                )
+            }
+            return
+        }
+
         val cancelFlag = AtomicBoolean(false)
         val pauseFlag = AtomicBoolean(false)
         cancelFlags[entry.id] = cancelFlag
@@ -381,7 +442,7 @@ class ModelManagerViewModel(
                 state.copy(
                     freeStorageLabel = formatFreeStorage(container.downloader.availableStorageBytes()),
                     modelFeedback = when (result) {
-                        is DownloadState.Failed -> "${result.message}. Turn on Simulated Demo or set a live HTTPS URL."
+                        is DownloadState.Failed -> formatFailureBanner(result.message)
                         is DownloadState.Ready -> "Validated & moved atomically (SHA-256: ${result.sha256Short})."
                         else -> state.modelFeedback
                     }
@@ -452,7 +513,7 @@ class ModelManagerViewModel(
                                 state.copy(
                                     states = state.states + (entry.id to DownloadState.Failed(errorMsg, bytes, isSimulated = false)),
                                     freeStorageLabel = formatFreeStorage(container.downloader.availableStorageBytes()),
-                                    modelFeedback = "$errorMsg. Turn on Simulated Demo or set a live HTTPS URL."
+                                    modelFeedback = formatFailureBanner(errorMsg)
                                 )
                             }
                         }
@@ -665,6 +726,17 @@ class ModelManagerViewModel(
                 else -> """{ "intent": "UNMATCHED", "tier": 2, "slmStatus": "LOCKED", "hint": "Download Gemma 3 270M or 1B-IT in Models" }"""
             }
             _modelState.update { it.copy(playgroundOutputJson = output) }
+        }
+    }
+
+    private fun formatFailureBanner(message: String): String {
+        val trimmed = message.trim()
+        return if (trimmed.contains("Simulated Demo", ignoreCase = true) ||
+            trimmed.contains("Set HTTPS URL", ignoreCase = true)
+        ) {
+            trimmed
+        } else {
+            "$trimmed. Verify the HTTPS URL or turn on Simulated Demo."
         }
     }
 

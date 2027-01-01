@@ -17,8 +17,13 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.io.RandomAccessFile
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLException
 
 data class DownloadConstraintStatus(
     val hasNetwork: Boolean,
@@ -178,6 +183,14 @@ class ResumableModelDownloader(
         if (!isHttps && !isAllowedTestLoopback) {
             return@withContext DownloadState.Failed(
                 message = "Only HTTPS model URLs are permitted",
+                downloadedBytes = existingBytes,
+                isSimulated = false
+            ).also(onState)
+        }
+
+        if (!isAllowedTestLoopback && NegaritModelCatalog.isPlaceholderUrl(effectiveUrl)) {
+            return@withContext DownloadState.Failed(
+                message = "No live HTTPS host configured — tap Set HTTPS URL or enable Simulated Demo",
                 downloadedBytes = existingBytes,
                 isSimulated = false
             ).also(onState)
@@ -370,7 +383,7 @@ class ResumableModelDownloader(
                 ).also(onState)
             }
             DownloadState.Failed(
-                message = e.message?.take(72) ?: "Offline — model host unreachable",
+                message = formatDownloadError(e, effectiveUrl),
                 downloadedBytes = part.takeIf { it.exists() }?.length() ?: 0L,
                 isSimulated = false
             ).also(onState)
@@ -566,6 +579,22 @@ class ResumableModelDownloader(
 
     companion object {
         const val MIN_STORAGE_RESERVE_BYTES: Long = 100L * 1024L * 1024L
+
+        fun formatDownloadError(error: Exception, url: String): String {
+            val host = NegaritModelCatalog.extractHost(url) ?: "model host"
+            return when (error) {
+                is UnknownHostException -> "Cannot reach $host — check internet connection or verify URL"
+                is SocketTimeoutException -> "Connection to $host timed out — tap Retry to resume"
+                is ConnectException -> "Connection refused by $host — verify URL or retry later"
+                is SSLException -> "Secure HTTPS handshake failed with $host — check certificate or clock"
+                is IOException -> {
+                    val detail = error.message?.trim()?.takeIf { it.isNotEmpty() }?.take(64)
+                    if (detail != null) "Network error: $detail" else "Network error connecting to $host"
+                }
+                else -> error.message?.trim()?.takeIf { it.isNotEmpty() }?.take(72)
+                    ?: "Download failed — check connection and retry"
+            }
+        }
     }
 }
 
