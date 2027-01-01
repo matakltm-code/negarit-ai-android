@@ -1,13 +1,9 @@
 package com.example.ui.screens
 
 import android.Manifest
-import android.app.Activity
-import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.app.ActivityCompat
-import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -105,14 +101,21 @@ fun VoiceHubScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val lifecycleState by lifecycleOwner.lifecycle.currentStateFlow.collectAsStateWithLifecycle()
     var pendingStartListener by remember { mutableStateOf(false) }
+    var micPermanentlyDenied by remember { mutableStateOf(false) }
+    var contactsPermanentlyDenied by remember { mutableStateOf(false) }
 
     val micPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (!granted) {
-            val activity = context as? Activity
-            val permanentlyDenied = activity != null &&
-                !ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.RECORD_AUDIO)
+        if (granted || PermissionSettingsHelper.isPermissionGranted(context, Manifest.permission.RECORD_AUDIO)) {
+            micPermanentlyDenied = false
+        } else {
+            val permanentlyDenied = PermissionSettingsHelper.isPermanentlyDenied(
+                context = context,
+                permission = Manifest.permission.RECORD_AUDIO,
+                hasPrompted = true
+            )
+            micPermanentlyDenied = permanentlyDenied
             if (permanentlyDenied) {
                 onStatusMessage("Mic prompt blocked — opening App Info → Permissions → Microphone.")
                 PermissionSettingsHelper.openAppInfoSettings(context = context, onError = onStatusMessage)
@@ -133,7 +136,23 @@ fun VoiceHubScreen(
     }
     val contactsPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
-    ) {
+    ) { granted ->
+        if (granted || PermissionSettingsHelper.isPermissionGranted(context, Manifest.permission.READ_CONTACTS)) {
+            contactsPermanentlyDenied = false
+        } else {
+            val permanentlyDenied = PermissionSettingsHelper.isPermanentlyDenied(
+                context = context,
+                permission = Manifest.permission.READ_CONTACTS,
+                hasPrompted = true
+            )
+            contactsPermanentlyDenied = permanentlyDenied
+            if (permanentlyDenied) {
+                onStatusMessage("Contacts prompt blocked — opening App Info → Permissions → Contacts.")
+                PermissionSettingsHelper.openAppInfoSettings(context = context, onError = onStatusMessage)
+            } else {
+                onStatusMessage("Contacts permission denied — manual phone lookup still works.")
+            }
+        }
         onPermissionsChanged()
     }
 
@@ -144,35 +163,46 @@ fun VoiceHubScreen(
         }
     }
 
-    val hasMicPermission = runCatching {
-        ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.RECORD_AUDIO
-        ) == PackageManager.PERMISSION_GRANTED
-    }.getOrDefault(false)
-    val hasContactsPermission = runCatching {
-        ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.READ_CONTACTS
-        ) == PackageManager.PERMISSION_GRANTED
-    }.getOrDefault(false)
+    val hasMicPermission = PermissionSettingsHelper.isPermissionGranted(
+        context,
+        Manifest.permission.RECORD_AUDIO
+    )
+    if (hasMicPermission && micPermanentlyDenied) {
+        micPermanentlyDenied = false
+    }
+    val hasContactsPermission = PermissionSettingsHelper.isPermissionGranted(
+        context,
+        Manifest.permission.READ_CONTACTS
+    )
+    if (hasContactsPermission && contactsPermanentlyDenied) {
+        contactsPermanentlyDenied = false
+    }
+
+    val requestMicOrAppInfo: () -> Unit = {
+        if (micPermanentlyDenied) {
+            onStatusMessage("Opening App Info → Permissions → Microphone.")
+            PermissionSettingsHelper.openAppInfoSettings(context = context, onError = onStatusMessage)
+        } else {
+            PermissionSettingsHelper.safeLaunchPermission(
+                launcher = micPermissionLauncher,
+                permission = Manifest.permission.RECORD_AUDIO,
+                onError = onStatusMessage
+            )
+        }
+    }
 
     val startOrStopVoiceService: () -> Unit = {
         if (isVoiceServiceRunning) {
             onToggleVoiceService()
         } else if (!hasMicPermission) {
             onStatusMessage("Grant Microphone permission first to start listener.")
-            PermissionSettingsHelper.safeLaunchPermission(
-                launcher = micPermissionLauncher,
-                permission = Manifest.permission.RECORD_AUDIO,
-                onError = onStatusMessage
-            )
+            requestMicOrAppInfo()
         } else if (
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(
+            !PermissionSettingsHelper.isPermissionGranted(
                 context,
                 Manifest.permission.POST_NOTIFICATIONS
-            ) != PackageManager.PERMISSION_GRANTED
+            )
         ) {
             val launched = PermissionSettingsHelper.safeLaunchPermission(
                 launcher = notificationPermissionLauncher,
@@ -483,11 +513,19 @@ fun VoiceHubScreen(
                         .heightIn(min = 48.dp)
                         .clip(CircleShape)
                         .clickable(enabled = !hasContactsPermission) {
-                            PermissionSettingsHelper.safeLaunchPermission(
-                                launcher = contactsPermissionLauncher,
-                                permission = Manifest.permission.READ_CONTACTS,
-                                onError = onStatusMessage
-                            )
+                            if (contactsPermanentlyDenied) {
+                                onStatusMessage("Opening App Info → Permissions → Contacts.")
+                                PermissionSettingsHelper.openAppInfoSettings(
+                                    context = context,
+                                    onError = onStatusMessage
+                                )
+                            } else {
+                                PermissionSettingsHelper.safeLaunchPermission(
+                                    launcher = contactsPermissionLauncher,
+                                    permission = Manifest.permission.READ_CONTACTS,
+                                    onError = onStatusMessage
+                                )
+                            }
                         }
                         .testTag("btn_grant_contacts")
                 ) {
@@ -518,13 +556,7 @@ fun VoiceHubScreen(
                 vadThresholdDb = preferences.vadSensitivityDb,
                 onMicOrbClick = onMicOrbClick,
                 onKillPipeline = onKillPipeline,
-                onGrantMicPermission = {
-                    PermissionSettingsHelper.safeLaunchPermission(
-                        launcher = micPermissionLauncher,
-                        permission = Manifest.permission.RECORD_AUDIO,
-                        onError = onStatusMessage
-                    )
-                },
+                onGrantMicPermission = requestMicOrAppInfo,
                 onNavigateToModels = onNavigateToModels
             )
 

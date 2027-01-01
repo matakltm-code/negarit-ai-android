@@ -1,11 +1,8 @@
 package com.example.ui.screens
 
 import android.Manifest
-import android.app.Activity
-import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.app.ActivityCompat
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -56,7 +53,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -80,27 +76,38 @@ fun OnboardingScreen(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    fun checkMicGranted(): Boolean = runCatching {
-        ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
-            PackageManager.PERMISSION_GRANTED
-    }.getOrDefault(false)
-
-    var micGranted by remember { mutableStateOf(checkMicGranted()) }
-    var overlayGranted by remember { mutableStateOf(PermissionSettingsHelper.canDrawOverlaysSafe(context)) }
+    var micGranted by remember {
+        mutableStateOf(
+            PermissionSettingsHelper.isPermissionGranted(context, Manifest.permission.RECORD_AUDIO)
+        )
+    }
+    var overlayGranted by remember {
+        mutableStateOf(PermissionSettingsHelper.canDrawOverlaysSafe(context))
+    }
+    var micPermanentlyDenied by remember { mutableStateOf(false) }
     var permissionFeedback by remember { mutableStateOf<String?>(null) }
     var feedbackIsError by remember { mutableStateOf(false) }
     var showOpenAppInfoAction by remember { mutableStateOf(false) }
 
     fun syncPermissions() {
-        val mic = checkMicGranted()
+        val wasMic = micGranted
+        val wasOverlay = overlayGranted
+        val mic = PermissionSettingsHelper.isPermissionGranted(context, Manifest.permission.RECORD_AUDIO)
         val overlay = PermissionSettingsHelper.canDrawOverlaysSafe(context)
         micGranted = mic
         overlayGranted = overlay
+        if (mic) {
+            micPermanentlyDenied = false
+        }
         if (mic && overlay) {
             permissionFeedback = null
             feedbackIsError = false
             showOpenAppInfoAction = false
-        } else if (overlay && feedbackIsError.not()) {
+        } else if (mic && !wasMic && feedbackIsError) {
+            permissionFeedback = null
+            feedbackIsError = false
+            showOpenAppInfoAction = false
+        } else if (overlay && !wasOverlay && !feedbackIsError) {
             permissionFeedback = null
             showOpenAppInfoAction = false
         }
@@ -120,17 +127,24 @@ fun OnboardingScreen(
     val micLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
-        micGranted = granted || checkMicGranted()
+        micGranted = granted || PermissionSettingsHelper.isPermissionGranted(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        )
         if (micGranted) {
+            micPermanentlyDenied = false
             permissionFeedback = null
             feedbackIsError = false
             showOpenAppInfoAction = false
         } else {
-            val activity = context as? Activity
-            val permanentlyDenied = activity != null &&
-                !ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.RECORD_AUDIO)
+            val permanentlyDenied = PermissionSettingsHelper.isPermanentlyDenied(
+                context = context,
+                permission = Manifest.permission.RECORD_AUDIO,
+                hasPrompted = true
+            )
+            micPermanentlyDenied = permanentlyDenied
             val msg = if (permanentlyDenied) {
-                "የማይክሮፎን መጠየቂያው ተዘግቷል — እባክዎ App Info → Permissions → Microphone ሄደው ይፍቀዱ። / Mic prompt blocked — open App Info → Permissions → Microphone."
+                "የማይክሮፎን መጠየቂያው ተዘግቷል — እባክዎ App Info → Permissions → Microphone ሄደው ይፍቀዱ። / Mic prompt blocked — tap Open App Info → Permissions → Microphone."
             } else {
                 "Microphone permission is required for voice commands."
             }
@@ -138,18 +152,6 @@ fun OnboardingScreen(
             feedbackIsError = true
             showOpenAppInfoAction = true
             onStatusMessage?.invoke(msg)
-        }
-        onPermissionsChanged()
-    }
-
-    val overlayLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) {
-        overlayGranted = PermissionSettingsHelper.canDrawOverlaysSafe(context)
-        if (overlayGranted) {
-            permissionFeedback = null
-            feedbackIsError = false
-            showOpenAppInfoAction = false
         }
         onPermissionsChanged()
     }
@@ -281,16 +283,28 @@ fun OnboardingScreen(
                 buttonTag = "btn_mic_perm",
                 onActionClick = {
                     if (!micGranted) {
-                        PermissionSettingsHelper.safeLaunchPermission(
-                            launcher = micLauncher,
-                            permission = Manifest.permission.RECORD_AUDIO,
-                            onError = { err ->
-                                permissionFeedback = err
-                                feedbackIsError = true
-                                showOpenAppInfoAction = true
-                                onStatusMessage?.invoke(err)
-                            }
-                        )
+                        if (micPermanentlyDenied) {
+                            PermissionSettingsHelper.openAppInfoSettings(
+                                context = context,
+                                onError = { err ->
+                                    permissionFeedback = err
+                                    feedbackIsError = true
+                                    showOpenAppInfoAction = true
+                                    onStatusMessage?.invoke(err)
+                                }
+                            )
+                        } else {
+                            PermissionSettingsHelper.safeLaunchPermission(
+                                launcher = micLauncher,
+                                permission = Manifest.permission.RECORD_AUDIO,
+                                onError = { err ->
+                                    permissionFeedback = err
+                                    feedbackIsError = true
+                                    showOpenAppInfoAction = true
+                                    onStatusMessage?.invoke(err)
+                                }
+                            )
+                        }
                     } else {
                         syncPermissions()
                     }
@@ -315,7 +329,6 @@ fun OnboardingScreen(
                     if (!overlayGranted) {
                         val opened = PermissionSettingsHelper.openOverlaySettings(
                             context = context,
-                            launcher = overlayLauncher,
                             onError = { err ->
                                 permissionFeedback = err
                                 feedbackIsError = true

@@ -141,17 +141,25 @@ jobs:
           print(m.group(1) if m else "1.0")
           EOF
           )
-          DEV_TAG="v${BASE_VERSION}-dev.${RUN_NUMBER}"
+          DEV_VERSION_NAME="${BASE_VERSION}-dev.${RUN_NUMBER}"
+          DEV_TAG="v${DEV_VERSION_NAME}"
+          DEV_VERSION_CODE=$((100 + RUN_NUMBER))
+          if [ "${DEV_VERSION_CODE}" -ge 100000 ]; then
+            echo "::error::Calculated dev versionCode ${DEV_VERSION_CODE} collided with release range (>= 100000)"
+            exit 1
+          fi
           ARTIFACT_PREFIX="negarit-ai-${DEV_TAG}-${SHORT_SHA}"
           RELEASE_TITLE="Negarit AI ${DEV_TAG} · ${BUILD_DATE} (${SHORT_SHA})"
           {
             echo "short_sha=${SHORT_SHA}"
             echo "build_date=${BUILD_DATE}"
             echo "dev_tag=${DEV_TAG}"
+            echo "dev_version_name=${DEV_VERSION_NAME}"
+            echo "dev_version_code=${DEV_VERSION_CODE}"
             echo "artifact_prefix=${ARTIFACT_PREFIX}"
             echo "release_title=${RELEASE_TITLE}"
           } >> "${GITHUB_OUTPUT}"
-          echo "Resolved rolling build: ${RELEASE_TITLE}"
+          echo "Resolved rolling build: ${RELEASE_TITLE} (versionCode ${DEV_VERSION_CODE})"
 
       - name: Set up JDK 21 (Temurin)
         uses: actions/setup-java@v5
@@ -177,15 +185,54 @@ jobs:
       - name: Set up Gradle with caching
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Prepare Gradle wrapper & ephemeral debug keystore
+      - name: Restore persistent CI debug keystore
+        uses: actions/cache@v4
+        with:
+          path: debug.keystore
+          key: negarit-ci-debug-keystore-v1
+
+      - name: Prepare Gradle wrapper & persistent debug keystore
+        env:
+          ANDROID_DEBUG_KEYSTORE_BASE64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}
         run: |
           chmod +x ./gradlew
+          if [ -n "${ANDROID_DEBUG_KEYSTORE_BASE64}" ]; then
+            printf '%s' "${ANDROID_DEBUG_KEYSTORE_BASE64}" | tr -d '\n\r' | base64 -d > debug.keystore
+          elif [ -f debug.keystore ]; then
+            if ! keytool -list -keystore debug.keystore -storepass "${DEBUG_STORE_PASS}" -alias "${DEBUG_KEY_ALIAS}" >/dev/null 2>&1; then
+              echo "::warning::Cached debug.keystore failed verification; regenerating."
+              rm -f debug.keystore
+            fi
+          fi
           if [ ! -f debug.keystore ]; then
             keytool -genkeypair -keystore debug.keystore \
               -storepass "${DEBUG_STORE_PASS}" -alias "${DEBUG_KEY_ALIAS}" -keypass "${DEBUG_KEY_PASS}" \
               -keyalg RSA -keysize 2048 -validity 10000 \
               -dname "CN=Negarit CI Debug,O=Negarit AI,C=ET"
           fi
+
+      - name: Stamp rolling versionCode & versionName in runner workspace
+        env:
+          DEV_VERSION_NAME: ${{ steps.meta.outputs.dev_version_name }}
+          DEV_VERSION_CODE: ${{ steps.meta.outputs.dev_version_code }}
+        run: |
+          python3 - <<'EOF'
+          import os, pathlib, re, sys
+
+          gradle_file = pathlib.Path("app/build.gradle.kts")
+          text = gradle_file.read_text(encoding="utf-8")
+          new_code = os.environ["DEV_VERSION_CODE"]
+          new_name = os.environ["DEV_VERSION_NAME"]
+
+          updated, c1 = re.subn(r'versionCode\s*=\s*\d+', f'versionCode = {new_code}', text, count=1)
+          updated, c2 = re.subn(r'versionName\s*=\s*"[^"]+"', f'versionName = "{new_name}"', updated, count=1)
+          if c1 != 1 or c2 != 1:
+              print("::error::Failed to update versionCode/versionName in app/build.gradle.kts")
+              sys.exit(1)
+
+          gradle_file.write_text(updated, encoding="utf-8")
+          print(f"Stamped app/build.gradle.kts -> versionCode={new_code}, versionName={new_name}")
+          EOF
 
       - name: Validate release signing secrets
         id: signing
@@ -376,23 +423,26 @@ jobs:
         if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
         env:
           DEV_TAG: ${{ steps.meta.outputs.dev_tag }}
+          DEV_VERSION_CODE: ${{ steps.meta.outputs.dev_version_code }}
           SHORT_SHA: ${{ steps.meta.outputs.short_sha }}
           BUILD_DATE: ${{ steps.meta.outputs.build_date }}
           ARTIFACT_PREFIX: ${{ steps.meta.outputs.artifact_prefix }}
           RUN_URL: "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
         run: |
           COMMIT_MSG=$(git log -1 --pretty=%B | head -n 1)
-          SIGNING_NOTE="Signed \`release.apk\` and \`release.aab\` included alongside \`debug.apk\`."
           {
             echo "## Negarit AI \`${DEV_TAG}\` (Rolling \`main\` Build)"
             echo ""
             echo "| Field | Value |"
             echo "| --- | --- |"
-            echo "| **Build** | \`${DEV_TAG}\` |"
+            echo "| **Build** | \`${DEV_TAG}\` (\`versionCode ${DEV_VERSION_CODE}\`) |"
             echo "| **Commit** | \`${SHORT_SHA}\` — ${COMMIT_MSG} |"
             echo "| **Date (UTC)** | ${BUILD_DATE} |"
             echo "| **Workflow Run** | [View Run](${RUN_URL}) |"
-            echo "| **Artifacts** | ${SIGNING_NOTE} |"
+            echo ""
+            echo "### Updating Without Package Conflicts"
+            echo "- **Recommended APK:** Install \`${ARTIFACT_PREFIX}-release.apk\` — signed with the permanent release keystore so every update installs cleanly over the previous release without package conflicts."
+            echo "- **QA Debug APK:** \`${ARTIFACT_PREFIX}-debug.apk\` uses a persistent CI debug keystore. Do **not** mix \`-debug.apk\` and \`-release.apk\` on the same device without uninstalling once first (they have different signing keys for \`com.aistudio.negaritai.kxmpzq\`)."
             echo ""
             echo "> This rolling \`latest\` release is recreated on every passing push or manual run on \`main\` so its timestamp stays current. For permanent SemVer releases (e.g. \`v0.1.0\`), push a tag or run **Versioned Release Pipeline** (\`release.yml\`)."
             echo ""

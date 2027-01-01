@@ -61,6 +61,7 @@ import com.example.model.UserPreferences
 import com.example.ui.BankingAuthResult
 import com.example.ui.BankingSafetyAuthHelper
 import com.example.ui.PermissionSettingsHelper
+import com.example.ui.findActivity
 import com.example.ui.components.RestrictedSettingsHelperCard
 import com.example.ui.components.TonalCard
 import com.example.ui.theme.MonoSmallStyle
@@ -101,7 +102,17 @@ fun SettingsScreen(
             onStatusMessage("Direct Call (ACTION_CALL) enabled")
         } else {
             onDirectCallChanged(false)
-            onStatusMessage("CALL_PHONE denied — safely using Dialer (ACTION_DIAL)")
+            val permanentlyDenied = PermissionSettingsHelper.isPermanentlyDenied(
+                context = context,
+                permission = Manifest.permission.CALL_PHONE,
+                hasPrompted = true
+            )
+            if (permanentlyDenied) {
+                onStatusMessage("Phone prompt blocked — opening App Info (Dialer ACTION_DIAL stays active).")
+                PermissionSettingsHelper.openAppInfoSettings(context = context, onError = onStatusMessage)
+            } else {
+                onStatusMessage("CALL_PHONE denied — safely using Dialer (ACTION_DIAL)")
+            }
         }
     }
 
@@ -472,7 +483,7 @@ fun SettingsScreen(
                     Button(
                         onClick = {
                             showDisableBankingDialog = false
-                            val activity = context as? FragmentActivity
+                            val activity = context.findActivity() as? FragmentActivity
                             if (activity == null) {
                                 onStatusMessage("Device verification unavailable — banking safety remains ON.")
                             } else {

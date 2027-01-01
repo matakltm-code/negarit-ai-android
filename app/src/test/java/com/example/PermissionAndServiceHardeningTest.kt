@@ -1,7 +1,11 @@
 package com.example
 
+import android.Manifest
 import android.content.ActivityNotFoundException
+import android.content.ComponentName
+import android.content.ContextWrapper
 import android.content.Intent
+import android.content.IntentFilter
 import android.provider.Settings
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContract
@@ -22,17 +26,21 @@ import com.example.model.AppLanguage
 import com.example.service.NegaritOverlayService
 import com.example.service.NegaritVoiceService
 import com.example.ui.PermissionSettingsHelper
+import com.example.ui.findActivity
 import com.example.ui.screens.OnboardingScreen
 import com.example.ui.theme.NegaritTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -158,5 +166,48 @@ class PermissionAndServiceHardeningTest {
         composeRule.onNodeWithTag("onboarding_permission_feedback").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("btn_feedback_open_app_info").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("btn_get_started").performScrollTo().assertIsNotEnabled()
+    }
+
+    @Test
+    fun contextWrapper_findActivityUnwrapsNestedContextAndGuardsFirstOpenPrompt() {
+        val app = ApplicationProvider.getApplicationContext<NegaritApplication>()
+        assertNull(app.findActivity())
+
+        val activityController = Robolectric.buildActivity(MainActivity::class.java).create()
+        val activity = activityController.get()
+        val nested = ContextWrapper(ContextWrapper(activity))
+        assertSame(activity, nested.findActivity())
+
+        // Never treat permission as permanently denied before user has been prompted once
+        assertFalse(
+            PermissionSettingsHelper.isPermanentlyDenied(
+                context = nested,
+                permission = Manifest.permission.RECORD_AUDIO,
+                hasPrompted = false
+            )
+        )
+        activityController.destroy()
+    }
+
+    @Test
+    fun permissionSettingsHelper_appendsMiuiEditorFallbackOnlyWhenResolved() {
+        val app = ApplicationProvider.getApplicationContext<NegaritApplication>()
+        val shadowPm = shadowOf(app.packageManager)
+        val miuiComponent = ComponentName("com.miui.securitycenter", "com.miui.permcenter.permissions.PermissionsEditorActivity")
+        shadowPm.addActivityIfNotPresent(miuiComponent)
+        shadowPm.addIntentFilterForActivity(
+            miuiComponent,
+            IntentFilter("miui.intent.action.APP_PERM_EDITOR").apply {
+                addCategory(Intent.CATEGORY_DEFAULT)
+            }
+        )
+
+        val candidates = PermissionSettingsHelper.overlaySettingsCandidates(app)
+        assertEquals(4, candidates.size)
+        assertEquals(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, candidates[0].action)
+        assertEquals(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, candidates[1].action)
+        assertEquals("miui.intent.action.APP_PERM_EDITOR", candidates[2].action)
+        assertEquals(app.packageName, candidates[2].getStringExtra("extra_pkgname"))
+        assertEquals(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, candidates[3].action)
     }
 }
