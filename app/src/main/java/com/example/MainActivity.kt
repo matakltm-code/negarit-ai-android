@@ -248,7 +248,10 @@ fun NegaritApp(viewModel: NegaritViewModel) {
                         onUpdateModelToLatest = viewModel::updateModelToLatest,
                         onDeleteModel = viewModel::deleteModel,
                         onReverifyModel = viewModel::reverifyModel,
-                        onSaveCustomUrl = viewModel::updateCustomModelUrl,
+                        onSaveCustomUrl = { id, url -> viewModel.updateCustomModelUrl(id, url) },
+                        onSaveCustomUrlAndDownload = { id, url ->
+                            viewModel.updateCustomModelUrl(id, url, startDownloadAfterSave = true)
+                        },
                         onDismissFeedback = viewModel::dismissModelFeedback,
                         onPlaygroundInputChange = viewModel::updatePlaygroundInput,
                         onApplyPlaygroundSample = viewModel::applyPlaygroundSample,

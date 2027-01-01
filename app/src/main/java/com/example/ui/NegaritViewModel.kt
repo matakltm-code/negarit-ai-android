@@ -167,7 +167,8 @@ class NegaritViewModel(
     // Model Manager delegates
     fun setSimulatedDemoMode(enabled: Boolean) = modelVm.setSimulatedDemoMode(enabled)
     fun dismissModelFeedback() = modelVm.dismissModelFeedback()
-    fun updateCustomModelUrl(modelId: String, url: String) = modelVm.updateCustomModelUrl(modelId, url)
+    fun updateCustomModelUrl(modelId: String, url: String, startDownloadAfterSave: Boolean = false) =
+        modelVm.updateCustomModelUrl(modelId, url, startDownloadAfterSave)
     fun runAsrSelfTest() = modelVm.runAsrSelfTest()
     fun toggleModelDownload(modelId: String) = modelVm.toggleModelDownload(modelId)
     fun cancelModelDownload(modelId: String) = modelVm.cancelModelDownload(modelId)

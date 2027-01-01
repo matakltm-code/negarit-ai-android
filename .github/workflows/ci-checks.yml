@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions: {}
@@ -23,22 +23,21 @@ env:
   GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx4g -Dorg.gradle.parallel=true"
 
 jobs:
-  # ────────────────────────────────────────────────────────────────────────────
-  # Stage 1 (~10s): Fast fail-closed secret, keystore & template hygiene gate
-  # ────────────────────────────────────────────────────────────────────────────
-  fast-checks:
-    name: Secret & Hygiene Scan
+  # Single-VM pipeline: hygiene scan, unit tests, 2 APKs (release + debug),
+  # signature + 16 KB alignment checks, and rolling 'latest' GitHub Release.
+  build-and-publish:
+    name: Test, Build & Publish APKs
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 25
     permissions:
-      contents: read
+      contents: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
           fetch-depth: 1
 
-      - name: Scan secrets, keystores, template hygiene & native .so files
+      - name: Secret & hygiene scan
         run: |
           python3 - <<'EOF'
           import json, pathlib, re, subprocess, sys
@@ -70,9 +69,7 @@ jobs:
           scan_exts = {".kt", ".kts", ".java", ".xml", ".json", ".properties", ".yml", ".yaml", ".md", ".sh", ".py"}
           for rel in tracked:
               p = pathlib.Path(rel)
-              if p.suffix.lower() not in scan_exts or not p.is_file():
-                  continue
-              if rel.startswith(".github/workflows/"):
+              if p.suffix.lower() not in scan_exts or not p.is_file() or rel.startswith(".github/workflows/"):
                   continue
               content = p.read_text(encoding="utf-8", errors="ignore")
               for pattern, reason in secret_regexes:
@@ -99,9 +96,6 @@ jobs:
               if not str(data.get("description", "")).strip():
                   errors.append("metadata.json description field is empty")
 
-          so_files = [p for p in tracked if p.startswith("app/src/") and p.endswith(".so")]
-          print(f"Native .so files in app/src: {len(so_files)}")
-
           if errors:
               print("::error::Secret & hygiene scan failed:")
               for e in errors:
@@ -110,24 +104,7 @@ jobs:
           print(f"PASS: Scanned {len(tracked)} tracked files — clean.")
           EOF
 
-  # ────────────────────────────────────────────────────────────────────────────
-  # Stage 2 (main push / manual dispatch): Single-VM test, lint, build,
-  # 16 KB audit, checksums & rolling 'latest' GitHub Release
-  # ────────────────────────────────────────────────────────────────────────────
-  build-and-publish:
-    name: Test, Build & Publish Latest
-    needs: [ fast-checks ]
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    permissions:
-      contents: write
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
-
-      - name: Resolve rolling build version & title
+      - name: Resolve build version
         id: meta
         env:
           RUN_NUMBER: ${{ github.run_number }}
@@ -137,29 +114,31 @@ jobs:
           BASE_VERSION=$(python3 - <<'EOF'
           import pathlib, re
           text = pathlib.Path("app/build.gradle.kts").read_text(encoding="utf-8")
-          m = re.search(r'versionName\s*=\s*"([^"]+)"', text)
+          m = re.search(r'appVersionName\s*=.*?:\s*"([^"]+)"', text, re.DOTALL)
+          if not m:
+              m = re.search(r'versionName\s*=\s*"([^"]+)"', text)
           print(m.group(1) if m else "1.0")
           EOF
           )
-          DEV_VERSION_NAME="${BASE_VERSION}-dev.${RUN_NUMBER}"
-          DEV_TAG="v${DEV_VERSION_NAME}"
-          DEV_VERSION_CODE=$((100 + RUN_NUMBER))
-          if [ "${DEV_VERSION_CODE}" -ge 100000 ]; then
-            echo "::error::Calculated dev versionCode ${DEV_VERSION_CODE} collided with release range (>= 100000)"
+          VERSION_NAME="${BASE_VERSION}.${RUN_NUMBER}"
+          VERSION_TAG="v${VERSION_NAME}"
+          VERSION_CODE=$((100 + RUN_NUMBER))
+          if [ "${VERSION_CODE}" -ge 100000 ]; then
+            echo "::error::Calculated versionCode ${VERSION_CODE} collided with release range (>= 100000)"
             exit 1
           fi
-          ARTIFACT_PREFIX="negarit-ai-${DEV_TAG}-${SHORT_SHA}"
-          RELEASE_TITLE="Negarit AI ${DEV_TAG} · ${BUILD_DATE} (${SHORT_SHA})"
+          ARTIFACT_PREFIX="negarit-ai-${VERSION_TAG}"
+          RELEASE_TITLE="Negarit AI ${VERSION_TAG}"
           {
             echo "short_sha=${SHORT_SHA}"
             echo "build_date=${BUILD_DATE}"
-            echo "dev_tag=${DEV_TAG}"
-            echo "dev_version_name=${DEV_VERSION_NAME}"
-            echo "dev_version_code=${DEV_VERSION_CODE}"
+            echo "version_name=${VERSION_NAME}"
+            echo "version_tag=${VERSION_TAG}"
+            echo "version_code=${VERSION_CODE}"
             echo "artifact_prefix=${ARTIFACT_PREFIX}"
             echo "release_title=${RELEASE_TITLE}"
           } >> "${GITHUB_OUTPUT}"
-          echo "Resolved rolling build: ${RELEASE_TITLE} (versionCode ${DEV_VERSION_CODE})"
+          echo "Resolved build: ${RELEASE_TITLE} (versionCode ${VERSION_CODE}, commit ${SHORT_SHA})"
 
       - name: Set up JDK 21 (Temurin)
         uses: actions/setup-java@v5
@@ -178,8 +157,9 @@ jobs:
           echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "${GITHUB_ENV}"
           [ -d "${SDK_ROOT}/cmdline-tools/latest/bin" ] && echo "${SDK_ROOT}/cmdline-tools/latest/bin" >> "${GITHUB_PATH}"
           [ -d "${SDK_ROOT}/platform-tools" ] && echo "${SDK_ROOT}/platform-tools" >> "${GITHUB_PATH}"
-          SDKMANAGER="${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
-          [ -x "${SDKMANAGER}" ] && (yes | "${SDKMANAGER}" --licenses >/dev/null || true)
+          if [ ! -d "${SDK_ROOT}/licenses" ] && [ -x "${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          fi
           echo "Using Android SDK at ${SDK_ROOT}"
 
       - name: Set up Gradle with caching
@@ -211,31 +191,7 @@ jobs:
               -dname "CN=Negarit CI Debug,O=Negarit AI,C=ET"
           fi
 
-      - name: Stamp rolling versionCode & versionName in runner workspace
-        env:
-          DEV_VERSION_NAME: ${{ steps.meta.outputs.dev_version_name }}
-          DEV_VERSION_CODE: ${{ steps.meta.outputs.dev_version_code }}
-        run: |
-          python3 - <<'EOF'
-          import os, pathlib, re, sys
-
-          gradle_file = pathlib.Path("app/build.gradle.kts")
-          text = gradle_file.read_text(encoding="utf-8")
-          new_code = os.environ["DEV_VERSION_CODE"]
-          new_name = os.environ["DEV_VERSION_NAME"]
-
-          updated, c1 = re.subn(r'versionCode\s*=\s*\d+', f'versionCode = {new_code}', text, count=1)
-          updated, c2 = re.subn(r'versionName\s*=\s*"[^"]+"', f'versionName = "{new_name}"', updated, count=1)
-          if c1 != 1 or c2 != 1:
-              print("::error::Failed to update versionCode/versionName in app/build.gradle.kts")
-              sys.exit(1)
-
-          gradle_file.write_text(updated, encoding="utf-8")
-          print(f"Stamped app/build.gradle.kts -> versionCode={new_code}, versionName={new_name}")
-          EOF
-
-      - name: Validate release signing secrets
-        id: signing
+      - name: Validate and decode release keystore
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -243,44 +199,15 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          S_B64=$([ -n "${ANDROID_KEYSTORE_BASE64}" ] && echo "✅ set" || echo "❌ missing")
-          S_PASS=$([ -n "${ANDROID_KEYSTORE_PASSWORD}" ] && echo "✅ set" || echo "❌ missing")
-          S_ALIAS=$([ -n "${ANDROID_KEY_ALIAS}" ] && echo "✅ set" || echo "❌ missing")
-          S_KPASS=$([ -n "${ANDROID_KEY_PASSWORD}" ] && echo "✅ set" || echo "❌ missing")
-
-          {
-            echo "### Release Signing Secrets Check"
-            echo "| Secret Name | Status |"
-            echo "| --- | --- |"
-            echo "| \`ANDROID_KEYSTORE_BASE64\` | ${S_B64} |"
-            echo "| \`ANDROID_KEYSTORE_PASSWORD\` | ${S_PASS} |"
-            echo "| \`ANDROID_KEY_ALIAS\` | ${S_ALIAS} |"
-            echo "| \`ANDROID_KEY_PASSWORD\` | ${S_KPASS} |"
-            echo ""
-          } >> "${GITHUB_STEP_SUMMARY}"
-
           MISSING=""
           [ -z "${ANDROID_KEYSTORE_BASE64}" ] && MISSING="${MISSING} ANDROID_KEYSTORE_BASE64"
           [ -z "${ANDROID_KEYSTORE_PASSWORD}" ] && MISSING="${MISSING} ANDROID_KEYSTORE_PASSWORD"
           [ -z "${ANDROID_KEY_ALIAS}" ] && MISSING="${MISSING} ANDROID_KEY_ALIAS"
           [ -z "${ANDROID_KEY_PASSWORD}" ] && MISSING="${MISSING} ANDROID_KEY_PASSWORD"
-
           if [ -n "${MISSING}" ]; then
             echo "::error::Missing required GitHub Actions signing secret(s):${MISSING}"
-            echo "Configure all 4 repository secrets under Settings -> Secrets and variables -> Actions."
             exit 1
           fi
-          echo "available=true" >> "${GITHUB_OUTPUT}"
-          echo "PASS: All 4 release signing secrets are configured."
-
-      - name: Decode and verify release keystore
-        env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: |
-          set -euo pipefail
           KEYSTORE_FILE="${RUNNER_TEMP}/negarit-release.jks"
           printf '%s' "${ANDROID_KEYSTORE_BASE64}" | tr -d '\n\r' | base64 -d > "${KEYSTORE_FILE}"
           chmod 600 "${KEYSTORE_FILE}"
@@ -291,15 +218,13 @@ jobs:
           keytool -list -keystore "${KEYSTORE_FILE}" \
             -storepass "${ANDROID_KEYSTORE_PASSWORD}" \
             -alias "${ANDROID_KEY_ALIAS}" > /dev/null
-          if [ -z "${ANDROID_KEY_PASSWORD}" ]; then
-            echo "::error::ANDROID_KEY_PASSWORD is empty."
-            exit 1
-          fi
-          echo "PASS: Valid JKS/PKCS12 keystore decoded and all 4 signing secrets verified."
+          echo "PASS: Release keystore verified."
 
-      - name: Run tests, lint & build debug + signed release artifacts
+      - name: Run unit tests & build release + debug APKs
         env:
           ARTIFACT_PREFIX: ${{ steps.meta.outputs.artifact_prefix }}
+          APP_VERSION_NAME: ${{ steps.meta.outputs.version_name }}
+          APP_VERSION_CODE: ${{ steps.meta.outputs.version_code }}
           RELEASE_STORE_FILE: ${{ runner.temp }}/negarit-release.jks
           RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
@@ -310,16 +235,14 @@ jobs:
 
           set +e
           ./gradlew --build-cache --configuration-cache --stacktrace --continue \
-            testDebugUnitTest lintDebug assembleDebug assembleRelease bundleRelease
+            -PAPP_VERSION_CODE="${APP_VERSION_CODE}" \
+            -PAPP_VERSION_NAME="${APP_VERSION_NAME}" \
+            testDebugUnitTest assembleDebug assembleRelease
           GRADLE_EXIT=$?
           set -e
 
           if [ "${GRADLE_EXIT}" -ne 0 ]; then
             echo "::error::Gradle build failed with exit code ${GRADLE_EXIT}"
-            if [ -f app/build/reports/lint-results-debug.xml ]; then
-              echo "--- Lint Error Summary ---"
-              grep -E 'severity="Error"|message="' app/build/reports/lint-results-debug.xml | grep -B 0 -A 1 'severity="Error"' | head -n 40 || true
-            fi
             if [ -d app/build/test-results/testDebugUnitTest ]; then
               echo "--- Failed Unit Test Summary ---"
               grep -rn 'failure message=' app/build/test-results/testDebugUnitTest/ | head -n 40 || true
@@ -327,89 +250,39 @@ jobs:
             exit "${GRADLE_EXIT}"
           fi
 
-          cp app/build/outputs/apk/debug/app-debug.apk "dist/${ARTIFACT_PREFIX}-debug.apk"
           cp app/build/outputs/apk/release/app-release.apk "dist/${ARTIFACT_PREFIX}-release.apk"
-          cp app/build/outputs/bundle/release/app-release.aab "dist/${ARTIFACT_PREFIX}-release.aab"
+          cp app/build/outputs/apk/debug/app-debug.apk "dist/${ARTIFACT_PREFIX}-debug.apk"
           ls -lh dist/
 
-      - name: Verify release APK & AAB signatures (apksigner + jarsigner)
+      - name: Verify release APK signature & 16 KB alignment
         env:
           ARTIFACT_PREFIX: ${{ steps.meta.outputs.artifact_prefix }}
         run: |
           set -euo pipefail
           RELEASE_APK="dist/${ARTIFACT_PREFIX}-release.apk"
-          RELEASE_AAB="dist/${ARTIFACT_PREFIX}-release.aab"
-
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           APKSIGNER=$(find "${SDK_ROOT}/build-tools" -maxdepth 2 -type f -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)
           if [ -z "${APKSIGNER}" ] || [ ! -x "${APKSIGNER}" ]; then
             echo "::error::apksigner not found under ${SDK_ROOT}/build-tools"
             exit 1
           fi
-
-          echo "Verifying APK signature with ${APKSIGNER}..."
           "${APKSIGNER}" verify --print-certs "${RELEASE_APK}"
-
-          echo "Verifying AAB signature with jarsigner..."
-          JARSIGNER_LOG="${RUNNER_TEMP}/jarsigner-verify.log"
-          if ! jarsigner -verify -verbose -certs "${RELEASE_AAB}" > "${JARSIGNER_LOG}" 2>&1; then
-            tail -n 30 "${JARSIGNER_LOG}" || true
-            rm -f "${JARSIGNER_LOG}"
-            echo "::error::jarsigner returned a non-zero exit code for ${RELEASE_AAB}"
-            exit 1
-          fi
-          tail -n 20 "${JARSIGNER_LOG}"
-          if ! grep -Fq "jar verified." "${JARSIGNER_LOG}"; then
-            rm -f "${JARSIGNER_LOG}"
-            echo "::error::jarsigner verification failed (missing 'jar verified.') for ${RELEASE_AAB}"
-            exit 1
-          fi
-          rm -f "${JARSIGNER_LOG}"
-          echo "PASS: Release APK and AAB signatures verified."
-
-      - name: Audit built artifacts for 16 KB page alignment
-        run: |
-          set -euo pipefail
-          shopt -s nullglob
-          FILES=(dist/*.apk dist/*.aab)
-          if [ ${#FILES[@]} -eq 0 ]; then
-            echo "::error::No built APK or AAB artifacts found in dist/"
-            exit 1
-          fi
-          python3 .github/scripts/check_16kb_alignment.py "${FILES[@]}" | tee 16kb-audit-report.txt
-
-      - name: Generate SHA256SUMS.txt
-        working-directory: dist
-        run: |
-          sha256sum negarit-ai-* > SHA256SUMS.txt
-          cat SHA256SUMS.txt
+          python3 .github/scripts/check_16kb_alignment.py dist/*.apk
 
       - name: Remove decoded release keystore
         if: always()
         run: rm -f "${RUNNER_TEMP}/negarit-release.jks"
 
-      - name: Upload test, lint & 16 KB reports
-        if: always()
+      - name: Upload failure reports
+        if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: ci-reports
+          name: ci-failure-reports
           path: |
-            app/build/reports/**
-            **/lint-results*.xml
             app/build/test-results/testDebugUnitTest/
-            build/reports/problems/
-            app/build/outputs/mapping/release/mapping.txt
-            16kb-audit-report.txt
+            app/build/reports/tests/testDebugUnitTest/
           if-no-files-found: ignore
-          retention-days: 14
-
-      - name: Upload CI build artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: negarit-ai-ci-artifacts
-          path: dist/
-          if-no-files-found: error
-          retention-days: 30
+          retention-days: 7
 
       - name: Update rolling 'latest' git tag
         if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
@@ -419,51 +292,41 @@ jobs:
           git tag -f latest "${GITHUB_SHA}"
           git push -f origin latest
 
-      - name: Generate rolling release notes
+      - name: Publish rolling 'latest' GitHub Release (2 APKs)
         if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
         env:
-          DEV_TAG: ${{ steps.meta.outputs.dev_tag }}
-          DEV_VERSION_CODE: ${{ steps.meta.outputs.dev_version_code }}
+          GH_TOKEN: ${{ github.token }}
+          VERSION_TAG: ${{ steps.meta.outputs.version_tag }}
+          VERSION_CODE: ${{ steps.meta.outputs.version_code }}
           SHORT_SHA: ${{ steps.meta.outputs.short_sha }}
           BUILD_DATE: ${{ steps.meta.outputs.build_date }}
           ARTIFACT_PREFIX: ${{ steps.meta.outputs.artifact_prefix }}
+          RELEASE_TITLE: ${{ steps.meta.outputs.release_title }}
           RUN_URL: "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
         run: |
+          set -euo pipefail
           COMMIT_MSG=$(git log -1 --pretty=%B | head -n 1)
           {
-            echo "## Negarit AI \`${DEV_TAG}\` (Rolling \`main\` Build)"
+            echo "## Negarit AI \`${VERSION_TAG}\`"
             echo ""
             echo "| Field | Value |"
             echo "| --- | --- |"
-            echo "| **Build** | \`${DEV_TAG}\` (\`versionCode ${DEV_VERSION_CODE}\`) |"
+            echo "| **Version** | \`${VERSION_TAG}\` (\`versionCode ${VERSION_CODE}\`) |"
             echo "| **Commit** | \`${SHORT_SHA}\` — ${COMMIT_MSG} |"
             echo "| **Date (UTC)** | ${BUILD_DATE} |"
             echo "| **Workflow Run** | [View Run](${RUN_URL}) |"
             echo ""
-            echo "### Updating Without Package Conflicts"
-            echo "- **Recommended APK:** Install \`${ARTIFACT_PREFIX}-release.apk\` — signed with the permanent release keystore so every update installs cleanly over the previous release without package conflicts."
-            echo "- **QA Debug APK:** \`${ARTIFACT_PREFIX}-debug.apk\` uses a persistent CI debug keystore. Do **not** mix \`-debug.apk\` and \`-release.apk\` on the same device without uninstalling once first (they have different signing keys for \`com.aistudio.negaritai.kxmpzq\`)."
+            echo "### Downloads"
+            echo "- **\`${ARTIFACT_PREFIX}-release.apk\`** — Recommended production APK (signed with the permanent release key for conflict-free updates)."
+            echo "- **\`${ARTIFACT_PREFIX}-debug.apk\`** — QA debug APK (persistent CI debug key; do not mix with \`release.apk\` without uninstalling once first)."
             echo ""
-            echo "> This rolling \`latest\` release is recreated on every passing push or manual run on \`main\` so its timestamp stays current. For permanent SemVer releases (e.g. \`v0.1.0\`), push a tag or run **Versioned Release Pipeline** (\`release.yml\`)."
-            echo ""
-            echo "### SHA-256 Checksums"
-            echo '```text'
-            cat dist/SHA256SUMS.txt
-            echo '```'
+            echo "> GitHub displays SHA-256 digests automatically under each asset."
           } > latest-release-notes.md
 
-      - name: Recreate rolling 'latest' GitHub Release with fresh timestamp & assets
-        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TITLE: ${{ steps.meta.outputs.release_title }}
-        run: |
-          set -euo pipefail
           if gh release view latest >/dev/null 2>&1; then
-            echo "Removing previous rolling 'latest' release so published_at refreshes..."
             gh release delete latest --yes
           fi
-          gh release create latest dist/* \
+          gh release create latest dist/*.apk \
             --title "${RELEASE_TITLE}" \
             --notes-file latest-release-notes.md \
             --latest \
@@ -471,16 +334,10 @@ jobs:
 
           RELEASE_URL=$(gh release view latest --json url --jq '.url')
           {
-            echo "### Published Rolling Release"
+            echo "### Published Release"
             echo "**Release:** [${RELEASE_TITLE}](${RELEASE_URL})"
             echo ""
-            echo "| Asset | Size |"
-            echo "| --- | --- |"
-            for f in dist/*; do
-              NAME=$(basename "$f")
-              SIZE=$(du -h "$f" | cut -f1)
-              echo "| \`${NAME}\` | ${SIZE} |"
+            for f in dist/*.apk; do
+              echo "- \`$(basename "$f")\` ($(du -h "$f" | cut -f1))"
             done
           } >> "${GITHUB_STEP_SUMMARY}"
-          echo "Published rolling release: ${RELEASE_URL}"
-          gh release view latest --json assets --jq '.assets[].name'

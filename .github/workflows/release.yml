@@ -16,6 +16,11 @@ on:
         required: false
         type: string
         default: ""
+      build_aab:
+        description: "Also build & attach signed Android App Bundle (.aab) for Google Play"
+        required: false
+        type: boolean
+        default: false
       prerelease:
         description: "Mark GitHub Release as prerelease (auto-enabled for -alpha/-beta/-rc tags)"
         required: false
@@ -46,26 +51,18 @@ env:
   GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx4g -Dorg.gradle.parallel=true"
 
 jobs:
-  # ────────────────────────────────────────────────────────────────────────────
-  # Stage 1 (~10s): Fail-fast SemVer validation, signing check, secret & hygiene
-  # ────────────────────────────────────────────────────────────────────────────
-  preflight:
-    name: Preflight (SemVer, Secrets & Hygiene)
+  build-and-release:
+    name: Test, Lint, Build & Publish Release
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 30
     permissions:
-      contents: read
-    outputs:
-      version: ${{ steps.meta.outputs.version }}
-      tag: ${{ steps.meta.outputs.tag }}
-      channel: ${{ steps.meta.outputs.channel }}
-      version_code: ${{ steps.meta.outputs.version_code }}
-      release_title: ${{ steps.meta.outputs.release_title }}
-      is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
-      is_draft: ${{ steps.meta.outputs.is_draft }}
-      previous_tag: ${{ steps.meta.outputs.previous_tag }}
-      signed: ${{ steps.signing.outputs.signed }}
+      contents: write
     steps:
+      - name: Checkout full repository history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
       - name: Validate release signing secrets
         id: signing
         env:
@@ -77,22 +74,6 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          S_B64=$([ -n "${ANDROID_KEYSTORE_BASE64}" ] && echo "✅ set" || echo "❌ missing")
-          S_PASS=$([ -n "${ANDROID_KEYSTORE_PASSWORD}" ] && echo "✅ set" || echo "❌ missing")
-          S_ALIAS=$([ -n "${ANDROID_KEY_ALIAS}" ] && echo "✅ set" || echo "❌ missing")
-          S_KPASS=$([ -n "${ANDROID_KEY_PASSWORD}" ] && echo "✅ set" || echo "❌ missing")
-
-          {
-            echo "### Release Signing Secrets Check"
-            echo "| Secret Name | Status |"
-            echo "| --- | --- |"
-            echo "| \`ANDROID_KEYSTORE_BASE64\` | ${S_B64} |"
-            echo "| \`ANDROID_KEYSTORE_PASSWORD\` | ${S_PASS} |"
-            echo "| \`ANDROID_KEY_ALIAS\` | ${S_ALIAS} |"
-            echo "| \`ANDROID_KEY_PASSWORD\` | ${S_KPASS} |"
-            echo ""
-          } >> "${GITHUB_STEP_SUMMARY}"
-
           MISSING=""
           [ -z "${ANDROID_KEYSTORE_BASE64}" ] && MISSING="${MISSING} ANDROID_KEYSTORE_BASE64"
           [ -z "${ANDROID_KEYSTORE_PASSWORD}" ] && MISSING="${MISSING} ANDROID_KEYSTORE_PASSWORD"
@@ -107,16 +88,10 @@ jobs:
             echo "::warning::Missing signing secret(s):${MISSING}. Proceeding with explicitly allowed UNSIGNED test build."
           else
             echo "::error::Release aborted — missing required GitHub Actions signing secret(s):${MISSING}"
-            echo "Add all 4 repository secrets under Settings -> Secrets and variables -> Actions, or re-run manually with allow_unsigned=true."
             exit 1
           fi
 
-      - name: Checkout full git history
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Validate SemVer, compute versionCode & build release title
+      - name: Validate SemVer, compute versionCode & scan hygiene
         id: meta
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -129,16 +104,52 @@ jobs:
           IS_SIGNED: ${{ steps.signing.outputs.signed }}
         run: |
           python3 - <<'EOF'
-          import os, re, subprocess, sys
+          import json, os, pathlib, re, subprocess, sys
 
           SEMVER_RE = re.compile(
               r"^v(?P<major>0|[1-9]\d*)\.(?P<minor>0|[1-9]\d*)\.(?P<patch>0|[1-9]\d*)"
               r"(?:-(?P<pre>(?:alpha|beta|rc)(?:\.[0-9A-Za-z-]+)?))?$"
           )
 
-          def git_tags():
-              out = subprocess.check_output(["git", "tag", "--list", "v*", "--sort=-v:refname"], text=True)
-              return [t.strip() for t in out.splitlines() if SEMVER_RE.match(t.strip())]
+          tracked = subprocess.check_output(["git", "ls-files"], text=True).splitlines()
+          errors = []
+          forbidden = [
+              (r"\.jks$", "Java KeyStore committed"),
+              (r"\.keystore$", "Android keystore committed"),
+              (r"\.p12$|\.pfx$", "PKCS#12 archive committed"),
+              (r"\.pem$|\.key$", "Private key committed"),
+              (r"(^|/)\.env$", "Unencrypted .env committed"),
+              (r"(^|/)local\.properties$", "local.properties committed"),
+          ]
+          for path in tracked:
+              for pattern, reason in forbidden:
+                  if re.search(pattern, path, re.IGNORECASE):
+                      errors.append(f"{path}: {reason}")
+          secret_regexes = [
+              (r"-----BEGIN (RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----", "Embedded private key block"),
+              (r"AIza[0-9A-Za-z_\-]{35}", "Potential Google/Firebase API key"),
+              (r"ghp_[0-9A-Za-z]{36}", "Potential GitHub personal access token"),
+              (r"AKIA[0-9A-Z]{16}", "Potential AWS access key ID"),
+          ]
+          scan_exts = {".kt", ".kts", ".java", ".xml", ".json", ".properties", ".yml", ".yaml", ".md", ".sh", ".py"}
+          for rel in tracked:
+              p = pathlib.Path(rel)
+              if p.suffix.lower() not in scan_exts or not p.is_file() or rel.startswith(".github/workflows/"):
+                  continue
+              content = p.read_text(encoding="utf-8", errors="ignore")
+              for pattern, reason in secret_regexes:
+                  if re.search(pattern, content):
+                      errors.append(f"{rel}: {reason}")
+          meta = pathlib.Path("metadata.json")
+          if meta.exists():
+              data = json.loads(meta.read_text(encoding="utf-8"))
+              if not str(data.get("name", "")).strip():
+                  errors.append("metadata.json name field is empty")
+          if errors:
+              print("::error::Hygiene scan failed:")
+              for e in errors:
+                  print(f"  - {e}")
+              sys.exit(1)
 
           event_name = os.environ["EVENT_NAME"]
           run_number = int(os.environ["RUN_NUMBER"])
@@ -156,17 +167,15 @@ jobs:
           pre = m.group("pre")
           version = tag[1:]
           is_prerelease = prerelease_flag or (pre is not None)
-          if pre:
-              if pre.startswith("alpha"):
-                  channel = "Alpha"
-              elif pre.startswith("beta"):
-                  channel = "Beta"
-              else:
-                  channel = "RC"
-          else:
-              channel = "Stable"
+          channel = (
+              "Alpha" if pre and pre.startswith("alpha")
+              else "Beta" if pre and pre.startswith("beta")
+              else "RC" if pre
+              else "Stable"
+          )
 
-          all_tags = git_tags()
+          out = subprocess.check_output(["git", "tag", "--list", "v*", "--sort=-v:refname"], text=True)
+          all_tags = [t.strip() for t in out.splitlines() if SEMVER_RE.match(t.strip())]
           prev_tag = next((t for t in all_tags if t != tag), "")
 
           version_code = 100000 + (run_number * 10) + (len(all_tags) % 10)
@@ -175,10 +184,11 @@ jobs:
               sys.exit(1)
 
           unsigned_suffix = "" if is_signed else " [UNSIGNED]"
-          if custom_title:
-              release_title = f"Negarit AI {tag} — {custom_title} (Build {version_code}){unsigned_suffix}"
-          else:
-              release_title = f"Negarit AI {tag} [{channel}] (Build {version_code}){unsigned_suffix}"
+          release_title = (
+              f"Negarit AI {tag} — {custom_title}{unsigned_suffix}"
+              if custom_title
+              else f"Negarit AI {tag}{unsigned_suffix}"
+          )
 
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
               f.write(f"version={version}\n")
@@ -190,77 +200,8 @@ jobs:
               f.write(f"is_draft={str(draft).lower()}\n")
               f.write(f"previous_tag={prev_tag}\n")
 
-          print(f"Resolved: {release_title} | channel={channel} | prev={prev_tag or '<none>'}")
+          print(f"Resolved: {release_title} | versionCode={version_code} | channel={channel} | prev={prev_tag or '<none>'}")
           EOF
-
-      - name: Run secret, keystore & template hygiene scan
-        run: |
-          python3 - <<'EOF'
-          import json, pathlib, re, subprocess, sys
-
-          tracked = subprocess.check_output(["git", "ls-files"], text=True).splitlines()
-          errors = []
-          forbidden = [
-              (r"\.jks$", "Java KeyStore committed"),
-              (r"\.keystore$", "Android keystore committed"),
-              (r"\.p12$|\.pfx$", "PKCS#12 archive committed"),
-              (r"\.pem$|\.key$", "Private key committed"),
-              (r"(^|/)\.env$", "Unencrypted .env committed"),
-              (r"(^|/)local\.properties$", "local.properties committed"),
-          ]
-          for path in tracked:
-              for pattern, reason in forbidden:
-                  if re.search(pattern, path, re.IGNORECASE):
-                      errors.append(f"{path}: {reason}")
-
-          secret_regexes = [
-              (r"-----BEGIN (RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----", "Embedded private key block"),
-              (r"AIza[0-9A-Za-z_\-]{35}", "Potential Google/Firebase API key"),
-              (r"ghp_[0-9A-Za-z]{36}", "Potential GitHub personal access token"),
-              (r"AKIA[0-9A-Z]{16}", "Potential AWS access key ID"),
-          ]
-          scan_exts = {".kt", ".kts", ".java", ".xml", ".json", ".properties", ".yml", ".yaml", ".md", ".sh", ".py"}
-          for rel in tracked:
-              p = pathlib.Path(rel)
-              if p.suffix.lower() not in scan_exts or not p.is_file():
-                  continue
-              if rel.startswith(".github/workflows/"):
-                  continue
-              content = p.read_text(encoding="utf-8", errors="ignore")
-              for pattern, reason in secret_regexes:
-                  if re.search(pattern, content):
-                      errors.append(f"{rel}: {reason}")
-
-          meta = pathlib.Path("metadata.json")
-          if meta.exists():
-              data = json.loads(meta.read_text(encoding="utf-8"))
-              if not str(data.get("name", "")).strip():
-                  errors.append("metadata.json name field is empty")
-
-          if errors:
-              print("::error::Hygiene scan failed:")
-              for e in errors:
-                  print(f"  - {e}")
-              sys.exit(1)
-          print(f"PASS: Scanned {len(tracked)} files — clean.")
-          EOF
-
-  # ────────────────────────────────────────────────────────────────────────────
-  # Stage 2: Single Gradle pass for tests, lint, debug APK, release APK & AAB,
-  # 16 KB audit, SHA-256 checksums, categorized changelog & GitHub Release
-  # ────────────────────────────────────────────────────────────────────────────
-  build-and-release:
-    name: Test, Build & Publish Release
-    needs: [ preflight ]
-    runs-on: ubuntu-latest
-    timeout-minutes: 35
-    permissions:
-      contents: write
-    steps:
-      - name: Checkout full repository history
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
 
       - name: Set up JDK 21 (Temurin)
         uses: actions/setup-java@v5
@@ -279,8 +220,9 @@ jobs:
           echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "${GITHUB_ENV}"
           [ -d "${SDK_ROOT}/cmdline-tools/latest/bin" ] && echo "${SDK_ROOT}/cmdline-tools/latest/bin" >> "${GITHUB_PATH}"
           [ -d "${SDK_ROOT}/platform-tools" ] && echo "${SDK_ROOT}/platform-tools" >> "${GITHUB_PATH}"
-          SDKMANAGER="${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
-          [ -x "${SDKMANAGER}" ] && (yes | "${SDKMANAGER}" --licenses >/dev/null || true)
+          if [ ! -d "${SDK_ROOT}/licenses" ] && [ -x "${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          fi
           echo "Using Android SDK at ${SDK_ROOT}"
 
       - name: Set up Gradle with caching
@@ -312,31 +254,8 @@ jobs:
               -dname "CN=Negarit CI Debug,O=Negarit AI,C=ET"
           fi
 
-      - name: Stamp versionCode & versionName in runner workspace
-        env:
-          VERSION_NAME: ${{ needs.preflight.outputs.version }}
-          VERSION_CODE: ${{ needs.preflight.outputs.version_code }}
-        run: |
-          python3 - <<'EOF'
-          import os, pathlib, re, sys
-
-          gradle_file = pathlib.Path("app/build.gradle.kts")
-          text = gradle_file.read_text(encoding="utf-8")
-          new_code = os.environ["VERSION_CODE"]
-          new_name = os.environ["VERSION_NAME"]
-
-          updated, c1 = re.subn(r'versionCode\s*=\s*\d+', f'versionCode = {new_code}', text, count=1)
-          updated, c2 = re.subn(r'versionName\s*=\s*"[^"]+"', f'versionName = "{new_name}"', updated, count=1)
-          if c1 != 1 or c2 != 1:
-              print("::error::Failed to update versionCode/versionName in app/build.gradle.kts")
-              sys.exit(1)
-
-          gradle_file.write_text(updated, encoding="utf-8")
-          print(f"Stamped app/build.gradle.kts -> versionCode={new_code}, versionName={new_name}")
-          EOF
-
       - name: Decode and verify release keystore
-        if: needs.preflight.outputs.signed == 'true'
+        if: steps.signing.outputs.signed == 'true'
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -344,12 +263,6 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          for var in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
-            if [ -z "${!var}" ]; then
-              echo "::error::Missing required signing secret: ${var}"
-              exit 1
-            fi
-          done
           KEYSTORE_FILE="${RUNNER_TEMP}/negarit-release.jks"
           printf '%s' "${ANDROID_KEYSTORE_BASE64}" | tr -d '\n\r' | base64 -d > "${KEYSTORE_FILE}"
           chmod 600 "${KEYSTORE_FILE}"
@@ -360,16 +273,19 @@ jobs:
           keytool -list -keystore "${KEYSTORE_FILE}" \
             -storepass "${ANDROID_KEYSTORE_PASSWORD}" \
             -alias "${ANDROID_KEY_ALIAS}" > /dev/null
-          echo "PASS: Valid JKS/PKCS12 keystore decoded and all 4 signing secrets verified."
+          echo "PASS: Release keystore verified."
 
-      - name: Test, lint & build Debug APK, Release APK, and Release AAB (single pass)
+      - name: Test, lint & build release APKs (optional AAB)
         env:
-          IS_SIGNED: ${{ needs.preflight.outputs.signed }}
+          IS_SIGNED: ${{ steps.signing.outputs.signed }}
+          BUILD_AAB: ${{ inputs.build_aab || false }}
           RELEASE_STORE_FILE: ${{ runner.temp }}/negarit-release.jks
           RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-          VERSION: ${{ needs.preflight.outputs.version }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION_NAME: ${{ steps.meta.outputs.version }}
+          VERSION_CODE: ${{ steps.meta.outputs.version_code }}
         run: |
           set -euo pipefail
           mkdir -p release-assets
@@ -378,9 +294,16 @@ jobs:
             unset RELEASE_STORE_FILE RELEASE_STORE_PASSWORD RELEASE_KEY_ALIAS RELEASE_KEY_PASSWORD
           fi
 
+          TASKS="testDebugUnitTest lintDebug assembleDebug assembleRelease"
+          if [ "${BUILD_AAB}" = "true" ]; then
+            TASKS="${TASKS} bundleRelease"
+          fi
+
           set +e
           ./gradlew --build-cache --configuration-cache --stacktrace --continue \
-            testDebugUnitTest lintDebug assembleDebug assembleRelease bundleRelease
+            -PAPP_VERSION_CODE="${VERSION_CODE}" \
+            -PAPP_VERSION_NAME="${VERSION_NAME}" \
+            ${TASKS}
           GRADLE_EXIT=$?
           set -e
 
@@ -398,88 +321,83 @@ jobs:
           fi
 
           if [ "${IS_SIGNED}" = "true" ]; then
-            cp app/build/outputs/apk/debug/app-debug.apk "release-assets/negarit-ai-${VERSION}-debug.apk"
-            cp app/build/outputs/apk/release/app-release.apk "release-assets/negarit-ai-${VERSION}-release.apk"
-            cp app/build/outputs/bundle/release/app-release.aab "release-assets/negarit-ai-${VERSION}-release.aab"
+            cp app/build/outputs/apk/release/app-release.apk "release-assets/negarit-ai-${TAG}-release.apk"
+            cp app/build/outputs/apk/debug/app-debug.apk "release-assets/negarit-ai-${TAG}-debug.apk"
+            if [ "${BUILD_AAB}" = "true" ]; then
+              cp app/build/outputs/bundle/release/app-release.aab "release-assets/negarit-ai-${TAG}-release.aab"
+            fi
           else
-            cp app/build/outputs/apk/debug/app-debug.apk "release-assets/negarit-ai-${VERSION}-debug.apk"
+            cp app/build/outputs/apk/debug/app-debug.apk "release-assets/negarit-ai-${TAG}-debug.apk"
             UNSIGNED_APK=$(ls app/build/outputs/apk/release/*.apk | head -n 1)
-            UNSIGNED_AAB=$(ls app/build/outputs/bundle/release/*.aab | head -n 1)
-            cp "${UNSIGNED_APK}" "release-assets/negarit-ai-${VERSION}-release-unsigned.apk"
-            cp "${UNSIGNED_AAB}" "release-assets/negarit-ai-${VERSION}-release-unsigned.aab"
+            cp "${UNSIGNED_APK}" "release-assets/negarit-ai-${TAG}-release-unsigned.apk"
+            if [ "${BUILD_AAB}" = "true" ]; then
+              UNSIGNED_AAB=$(ls app/build/outputs/bundle/release/*.aab | head -n 1)
+              cp "${UNSIGNED_AAB}" "release-assets/negarit-ai-${TAG}-release-unsigned.aab"
+            fi
           fi
           ls -lh release-assets/
 
-      - name: Verify signed release APK & AAB signatures (apksigner + jarsigner)
-        if: needs.preflight.outputs.signed == 'true'
+      - name: Verify signed release signature(s) & 16 KB alignment
         env:
-          VERSION: ${{ needs.preflight.outputs.version }}
+          IS_SIGNED: ${{ steps.signing.outputs.signed }}
+          BUILD_AAB: ${{ inputs.build_aab || false }}
+          TAG: ${{ steps.meta.outputs.tag }}
         run: |
           set -euo pipefail
-          RELEASE_APK="release-assets/negarit-ai-${VERSION}-release.apk"
-          RELEASE_AAB="release-assets/negarit-ai-${VERSION}-release.aab"
+          if [ "${IS_SIGNED}" = "true" ]; then
+            RELEASE_APK="release-assets/negarit-ai-${TAG}-release.apk"
+            SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+            APKSIGNER=$(find "${SDK_ROOT}/build-tools" -maxdepth 2 -type f -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)
+            if [ -z "${APKSIGNER}" ] || [ ! -x "${APKSIGNER}" ]; then
+              echo "::error::apksigner not found under ${SDK_ROOT}/build-tools"
+              exit 1
+            fi
+            "${APKSIGNER}" verify --print-certs "${RELEASE_APK}"
 
-          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          APKSIGNER=$(find "${SDK_ROOT}/build-tools" -maxdepth 2 -type f -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)
-          if [ -z "${APKSIGNER}" ] || [ ! -x "${APKSIGNER}" ]; then
-            echo "::error::apksigner not found under ${SDK_ROOT}/build-tools"
-            exit 1
+            if [ "${BUILD_AAB}" = "true" ]; then
+              RELEASE_AAB="release-assets/negarit-ai-${TAG}-release.aab"
+              JARSIGNER_LOG="${RUNNER_TEMP}/jarsigner-verify.log"
+              if ! jarsigner -verify -verbose -certs "${RELEASE_AAB}" > "${JARSIGNER_LOG}" 2>&1; then
+                tail -n 30 "${JARSIGNER_LOG}" || true
+                rm -f "${JARSIGNER_LOG}"
+                echo "::error::jarsigner failed for ${RELEASE_AAB}"
+                exit 1
+              fi
+              if ! grep -Fq "jar verified." "${JARSIGNER_LOG}"; then
+                tail -n 20 "${JARSIGNER_LOG}" || true
+                rm -f "${JARSIGNER_LOG}"
+                echo "::error::jarsigner verification missing 'jar verified.' for ${RELEASE_AAB}"
+                exit 1
+              fi
+              rm -f "${JARSIGNER_LOG}"
+            fi
           fi
 
-          echo "Verifying APK signature with ${APKSIGNER}..."
-          "${APKSIGNER}" verify --print-certs "${RELEASE_APK}"
+          shopt -s nullglob
+          FILES=(release-assets/*.apk release-assets/*.aab)
+          python3 .github/scripts/check_16kb_alignment.py "${FILES[@]}"
 
-          echo "Verifying AAB signature with jarsigner..."
-          JARSIGNER_LOG="${RUNNER_TEMP}/jarsigner-verify.log"
-          if ! jarsigner -verify -verbose -certs "${RELEASE_AAB}" > "${JARSIGNER_LOG}" 2>&1; then
-            tail -n 30 "${JARSIGNER_LOG}" || true
-            rm -f "${JARSIGNER_LOG}"
-            echo "::error::jarsigner returned a non-zero exit code for ${RELEASE_AAB}"
-            exit 1
-          fi
-          tail -n 20 "${JARSIGNER_LOG}"
-          if ! grep -Fq "jar verified." "${JARSIGNER_LOG}"; then
-            rm -f "${JARSIGNER_LOG}"
-            echo "::error::jarsigner verification failed (missing 'jar verified.') for ${RELEASE_AAB}"
-            exit 1
-          fi
-          rm -f "${JARSIGNER_LOG}"
-          echo "PASS: Signed release APK and AAB verified."
-
-      - name: Upload JUnit & Lint reports
-        if: always()
+      - name: Upload failure reports
+        if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: release-test-and-lint-reports
+          name: release-failure-reports
           path: |
-            app/build/reports/**
-            **/lint-results*.xml
+            app/build/reports/lint-results-debug.xml
+            app/build/reports/lint-results-debug.html
             app/build/test-results/testDebugUnitTest/
-            build/reports/problems/
-            app/build/outputs/mapping/release/mapping.txt
           if-no-files-found: ignore
           retention-days: 14
 
-      - name: Audit release artifacts for 16 KB ELF/ZIP alignment
-        run: |
-          python3 .github/scripts/check_16kb_alignment.py \
-            release-assets/*.apk \
-            release-assets/*.aab
-
-      - name: Generate SHA256SUMS.txt
-        working-directory: release-assets
-        run: |
-          sha256sum negarit-ai-* > SHA256SUMS.txt
-          cat SHA256SUMS.txt
-
-      - name: Generate categorized changelog release notes
+      - name: Generate release notes
         env:
-          VERSION: ${{ needs.preflight.outputs.version }}
-          VERSION_CODE: ${{ needs.preflight.outputs.version_code }}
-          CHANNEL: ${{ needs.preflight.outputs.channel }}
-          TAG: ${{ needs.preflight.outputs.tag }}
-          PREV_TAG: ${{ needs.preflight.outputs.previous_tag }}
-          IS_SIGNED: ${{ needs.preflight.outputs.signed }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          VERSION_CODE: ${{ steps.meta.outputs.version_code }}
+          CHANNEL: ${{ steps.meta.outputs.channel }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          PREV_TAG: ${{ steps.meta.outputs.previous_tag }}
+          IS_SIGNED: ${{ steps.signing.outputs.signed }}
+          BUILD_AAB: ${{ inputs.build_aab || false }}
         run: |
           python3 - <<'EOF'
           import datetime, os, subprocess
@@ -490,14 +408,12 @@ jobs:
           tag = os.environ["TAG"]
           prev_tag = os.environ.get("PREV_TAG", "").strip()
           is_signed = os.environ["IS_SIGNED"] == "true"
+          build_aab = os.environ["BUILD_AAB"] == "true"
           short_sha = subprocess.check_output(["git", "rev-parse", "--short", "HEAD"], text=True).strip()
           date_utc = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
 
           cmd = ["git", "log", "--pretty=format:%s (%h)"]
-          if prev_tag:
-              cmd.append(f"{prev_tag}..HEAD")
-          else:
-              cmd.extend(["-n", "30"])
+          cmd.extend([f"{prev_tag}..HEAD"] if prev_tag else ["-n", "30"])
           lines = [l.strip() for l in subprocess.check_output(cmd, text=True).splitlines() if l.strip()]
 
           groups = {"Features": [], "Fixes": [], "CI & Docs": [], "Other": []}
@@ -512,22 +428,22 @@ jobs:
               else:
                   groups["Other"].append(line)
 
-          changelog_parts = []
-          for label, items in groups.items():
-              if items:
-                  bullets = "\n".join(f"- {item}" for item in items)
-                  changelog_parts.append(f"#### {label}\n{bullets}")
-          changelog = "\n\n".join(changelog_parts) or "- Initial Negarit AI Android release"
-
+          changelog_parts = [
+              f"#### {label}\n" + "\n".join(f"- {item}" for item in items)
+              for label, items in groups.items() if items
+          ]
+          changelog = "\n\n".join(changelog_parts) or "- Negarit AI Android release"
           range_label = f"{prev_tag} → {tag}" if prev_tag else f"Initial release ({tag})"
-          signing_notice = (
-              ""
-              if is_signed
-              else "\n> ⚠️ **UNSIGNED TEST BUILD**: Signing secrets were absent during this manual dispatch run. Do **not** upload `-unsigned` artifacts to Google Play.\n"
-          )
-          rel_apk = f"negarit-ai-{version}-release.apk" if is_signed else f"negarit-ai-{version}-release-unsigned.apk"
-          rel_aab = f"negarit-ai-{version}-release.aab" if is_signed else f"negarit-ai-{version}-release-unsigned.aab"
+          rel_apk = f"negarit-ai-{tag}-release.apk" if is_signed else f"negarit-ai-{tag}-release-unsigned.apk"
+          rel_aab = f"negarit-ai-{tag}-release.aab" if is_signed else f"negarit-ai-{tag}-release-unsigned.aab"
           signing_label = "Signed" if is_signed else "Unsigned test"
+
+          artifacts = [
+              f"- **`{rel_apk}`** — Recommended production APK ({signing_label})",
+              f"- **`negarit-ai-{tag}-debug.apk`** — QA debug APK (persistent CI debug key)",
+          ]
+          if build_aab:
+              artifacts.append(f"- **`{rel_aab}`** — Android App Bundle ({signing_label})")
 
           lines_out = [
               f"## Negarit AI `{tag}`",
@@ -539,82 +455,61 @@ jobs:
               f"| **Signing** | {signing_label} |",
               f"| **Date (UTC)** | {date_utc} |",
               f"| **Commit** | `{short_sha}` |",
-          ]
-          if signing_notice.strip():
-              lines_out.extend(["", signing_notice.strip()])
-          lines_out.extend([
               "",
               f"### Changes ({range_label})",
               "",
               changelog,
               "",
-              "### Attached Artifacts",
-              f"- `{rel_apk}` — **Recommended for install & updates** ({signing_label} release APK)",
-              f"- `negarit-ai-{version}-debug.apk` — Debug APK for QA & local testing (persistent CI debug certificate)",
-              f"- `{rel_aab}` — {signing_label} Android App Bundle (AAB)",
-              "- `SHA256SUMS.txt` — SHA-256 verification checksums",
+              "### Downloads",
+              *artifacts,
               "",
-              "### Updating Without Package Conflicts",
-              "- Always update using the **same signing variant** (`-release.apk` over `-release.apk`, or `-debug.apk` over `-debug.apk`). Switching variants requires uninstalling once first.",
+              "> Update using the same variant (`-release.apk` over `-release.apk`, or `-debug.apk` over `-debug.apk`). GitHub displays SHA-256 digests automatically under each asset.",
               "",
-              "### Verify Checksums",
-              "```bash",
-              "sha256sum -c SHA256SUMS.txt",
-              "```",
-              "",
-          ])
-          body = "\n".join(lines_out)
+          ]
+          if not is_signed:
+              lines_out.insert(9, "> ⚠️ **UNSIGNED TEST BUILD**: Do **not** upload to Google Play.")
+              lines_out.insert(10, "")
+          pathlib_body = "\n".join(lines_out)
           with open("release-notes.md", "w", encoding="utf-8") as f:
-              f.write(body)
+              f.write(pathlib_body)
           EOF
-          cat release-notes.md
 
       - name: Create git tag for manual workflow_dispatch release
         if: github.event_name == 'workflow_dispatch'
         env:
-          TAG: ${{ needs.preflight.outputs.tag }}
+          TAG: ${{ steps.meta.outputs.tag }}
         run: |
-          if git rev-parse "${TAG}" >/dev/null 2>&1; then
-            echo "Tag ${TAG} already exists."
-          else
+          if ! git rev-parse "${TAG}" >/dev/null 2>&1; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git tag -a "${TAG}" -m "Release ${TAG}"
             git push origin "${TAG}"
           fi
 
-      - name: Publish GitHub Release with all artifacts & checksums
+      - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ needs.preflight.outputs.tag }}
-          name: ${{ needs.preflight.outputs.release_title }}
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: ${{ steps.meta.outputs.release_title }}
           body_path: release-notes.md
-          draft: ${{ needs.preflight.outputs.is_draft == 'true' }}
-          prerelease: ${{ needs.preflight.outputs.is_prerelease == 'true' }}
+          draft: ${{ steps.meta.outputs.is_draft == 'true' }}
+          prerelease: ${{ steps.meta.outputs.is_prerelease == 'true' }}
           files: |
             release-assets/*
 
-      - name: Write release summary link & asset table
+      - name: Write release summary
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.preflight.outputs.tag }}
-          RELEASE_TITLE: ${{ needs.preflight.outputs.release_title }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          RELEASE_TITLE: ${{ steps.meta.outputs.release_title }}
         run: |
           RELEASE_URL=$(gh release view "${TAG}" --json url --jq '.url' || echo "")
           {
-            echo "### Published Versioned Release"
-            if [ -n "${RELEASE_URL}" ]; then
-              echo "**Release:** [${RELEASE_TITLE}](${RELEASE_URL})"
-            else
-              echo "**Release:** ${RELEASE_TITLE} (\`${TAG}\`)"
-            fi
+            echo "### Published Release"
+            [ -n "${RELEASE_URL}" ] && echo "**Release:** [${RELEASE_TITLE}](${RELEASE_URL})" || echo "**Release:** ${RELEASE_TITLE}"
             echo ""
-            echo "| Asset | Size |"
-            echo "| --- | --- |"
             for f in release-assets/*; do
-              NAME=$(basename "$f")
-              SIZE=$(du -h "$f" | cut -f1)
-              echo "| \`${NAME}\` | ${SIZE} |"
+              echo "- \`$(basename "$f")\` ($(du -h "$f" | cut -f1))"
             done
           } >> "${GITHUB_STEP_SUMMARY}"
 

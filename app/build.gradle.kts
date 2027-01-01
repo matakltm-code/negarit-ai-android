@@ -16,8 +16,20 @@ android {
     applicationId = "com.aistudio.negaritai.kxmpzq"
     minSdk = 24
     targetSdk = 37
-    versionCode = 1
-    versionName = "1.0"
+    val appVersionCode =
+      providers.gradleProperty("APP_VERSION_CODE")
+        .orNull
+        ?.toIntOrNull()
+        ?.takeIf { it > 0 }
+        ?: 1
+    val appVersionName =
+      providers.gradleProperty("APP_VERSION_NAME")
+        .orNull
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+        ?: "1.0"
+    versionCode = appVersionCode
+    versionName = appVersionName
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     val modelCatalogBaseUrl =

@@ -190,7 +190,7 @@ class ModelManagerViewModel(
         _modelState.update { it.copy(modelFeedback = null) }
     }
 
-    fun updateCustomModelUrl(modelId: String, url: String) {
+    fun updateCustomModelUrl(modelId: String, url: String, startDownloadAfterSave: Boolean = false) {
         val cleaned = url.trim()
         val validationError = NegaritModelCatalog.validateCustomHttpsUrl(cleaned)
         if (validationError != null) {
@@ -227,6 +227,12 @@ class ModelManagerViewModel(
                         "Saved HTTPS endpoint for $modelId — ready to download."
                     }
                 )
+            }
+            if (startDownloadAfterSave && cleaned.isNotEmpty()) {
+                val entry = _modelState.value.catalog.firstOrNull { it.id == modelId }
+                if (entry != null && entry.isAvailable) {
+                    startRealDownload(entry, cleaned, preferencesProvider().wifiOnlyDownload)
+                }
             }
         }
     }

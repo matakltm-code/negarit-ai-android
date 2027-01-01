@@ -14,11 +14,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.Button
@@ -81,7 +83,8 @@ fun ModelPackCard(
     testButtonTestTag: String? = null,
     onTestClick: (() -> Unit)? = null,
     simulatedDemoMode: Boolean = true,
-    hasLiveUrl: Boolean = true
+    hasLiveUrl: Boolean = true,
+    onDownloadWithUrlPrompt: (() -> Unit)? = null
 ) {
     val totalMb = (entry.sizeBytes / (1024.0 * 1024.0))
     val progressFraction = when (state) {
@@ -256,7 +259,7 @@ fun ModelPackCard(
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f))
                 ) {
                     Text(
-                        text = "No default CDN host is bundled. Tap Set HTTPS URL with a direct .bin/.tflite/.task link, or turn on Simulated Demo above.",
+                        text = "No live HTTPS URL set yet. Tap Download to paste a direct .bin/.tflite/.task link, or turn on Simulated Demo above to preview offline.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
                         modifier = Modifier
@@ -356,29 +359,57 @@ fun ModelPackCard(
                     when (state) {
                         DownloadState.Idle -> {
                             Button(
-                                onClick = if (needsUrl) onEditUrl else onDownloadOrPause,
+                                onClick = {
+                                    if (needsUrl) {
+                                        (onDownloadWithUrlPrompt ?: onEditUrl).invoke()
+                                    } else {
+                                        onDownloadOrPause()
+                                    }
+                                },
                                 shape = CircleShape,
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (needsUrl) {
-                                        MaterialTheme.colorScheme.secondary
-                                    } else {
-                                        MaterialTheme.colorScheme.primary
-                                    },
-                                    contentColor = if (needsUrl) {
-                                        MaterialTheme.colorScheme.onSecondary
-                                    } else {
-                                        MaterialTheme.colorScheme.onPrimary
-                                    }
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary
                                 ),
                                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                                 modifier = Modifier
                                     .heightIn(min = 48.dp)
                                     .testTag(primaryTestTag)
                             ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Download,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                androidx.compose.foundation.layout.Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = if (needsUrl) "Set HTTPS URL" else "Download",
+                                    text = "Download",
                                     style = MaterialTheme.typography.labelLarge
                                 )
+                            }
+                            if (needsUrl) {
+                                OutlinedButton(
+                                    onClick = onEditUrl,
+                                    shape = CircleShape,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.6f)),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("btn_url_${entry.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Link,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.secondary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    androidx.compose.foundation.layout.Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "Set URL",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.secondary
+                                    )
+                                }
                             }
                         }
 
@@ -503,29 +534,57 @@ fun ModelPackCard(
 
                         is DownloadState.Failed -> {
                             Button(
-                                onClick = if (needsUrl) onEditUrl else onDownloadOrPause,
+                                onClick = {
+                                    if (needsUrl) {
+                                        (onDownloadWithUrlPrompt ?: onEditUrl).invoke()
+                                    } else {
+                                        onDownloadOrPause()
+                                    }
+                                },
                                 shape = CircleShape,
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (needsUrl) {
-                                        MaterialTheme.colorScheme.secondary
-                                    } else {
-                                        MaterialTheme.colorScheme.primary
-                                    },
-                                    contentColor = if (needsUrl) {
-                                        MaterialTheme.colorScheme.onSecondary
-                                    } else {
-                                        MaterialTheme.colorScheme.onPrimary
-                                    }
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary
                                 ),
                                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                                 modifier = Modifier
                                     .heightIn(min = 48.dp)
                                     .testTag(primaryTestTag)
                             ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Download,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                androidx.compose.foundation.layout.Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = if (needsUrl) "Set HTTPS URL" else "Retry",
+                                    text = if (needsUrl) "Download" else "Retry",
                                     style = MaterialTheme.typography.labelLarge
                                 )
+                            }
+                            if (needsUrl) {
+                                OutlinedButton(
+                                    onClick = onEditUrl,
+                                    shape = CircleShape,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.6f)),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("btn_url_${entry.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Link,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.secondary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    androidx.compose.foundation.layout.Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "Set URL",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.secondary
+                                    )
+                                }
                             }
                         }
                     }
@@ -550,20 +609,22 @@ fun ModelPackCard(
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(
-                        onClick = onEditUrl,
-                        modifier = Modifier.testTag("btn_url_${entry.id}")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Link,
-                            contentDescription = "Configure custom HTTPS URL",
-                            tint = if (!customUrl.isNullOrBlank()) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            modifier = Modifier.size(20.dp)
-                        )
+                    if (!needsUrl) {
+                        IconButton(
+                            onClick = onEditUrl,
+                            modifier = Modifier.testTag("btn_url_${entry.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Link,
+                                contentDescription = "Configure custom HTTPS URL",
+                                tint = if (!customUrl.isNullOrBlank()) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
 
                     if (canDelete) {

@@ -75,12 +75,14 @@ fun ModelManagerScreen(
     onPlaygroundInputChange: (String) -> Unit,
     onApplyPlaygroundSample: (String) -> Unit,
     onRunPlayground: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onSaveCustomUrlAndDownload: (String, String) -> Unit = { id, url -> onSaveCustomUrl(id, url) }
 ) {
     val scope = rememberCoroutineScope()
     val scrollState = rememberScrollState()
     var gemmaSectionOffsetPx by remember { mutableIntStateOf(0) }
     var editingUrlEntry by remember { mutableStateOf<ModelCatalogEntry?>(null) }
+    var autoDownloadAfterUrlSave by remember { mutableStateOf(false) }
 
     val availableSlmEntries = uiState.catalog.filter { it.kind == ModelKind.SLM && it.isAvailable }
     val asrEntry = uiState.catalog.firstOrNull { it.id == "amharic_tiny_asr_int4" }
@@ -256,7 +258,14 @@ fun ModelManagerScreen(
                         onUpdateModel = { onUpdateModelToLatest(asrEntry.id) },
                         onDelete = { onDeleteModel(asrEntry.id) },
                         onReverify = { onReverifyModel(asrEntry.id) },
-                        onEditUrl = { editingUrlEntry = asrEntry }
+                        onEditUrl = {
+                            autoDownloadAfterUrlSave = false
+                            editingUrlEntry = asrEntry
+                        },
+                        onDownloadWithUrlPrompt = {
+                            autoDownloadAfterUrlSave = true
+                            editingUrlEntry = asrEntry
+                        }
                     )
                 }
 
@@ -328,7 +337,14 @@ fun ModelManagerScreen(
                         onUpdateModel = { onUpdateModelToLatest(entry.id) },
                         onDelete = { onDeleteModel(entry.id) },
                         onReverify = { onReverifyModel(entry.id) },
-                        onEditUrl = { editingUrlEntry = entry }
+                        onEditUrl = {
+                            autoDownloadAfterUrlSave = false
+                            editingUrlEntry = entry
+                        },
+                        onDownloadWithUrlPrompt = {
+                            autoDownloadAfterUrlSave = true
+                            editingUrlEntry = entry
+                        }
                     )
                 }
 
@@ -353,10 +369,29 @@ fun ModelManagerScreen(
         CustomUrlDialog(
             entry = entry,
             initialUrl = uiState.customUrls[entry.id].orEmpty(),
-            onDismiss = { editingUrlEntry = null },
-            onSave = { url ->
-                onSaveCustomUrl(entry.id, url)
+            autoDownloadOnSave = autoDownloadAfterUrlSave,
+            onDismiss = {
                 editingUrlEntry = null
+                autoDownloadAfterUrlSave = false
+            },
+            onSave = { url ->
+                val shouldDownload = autoDownloadAfterUrlSave && url.isNotBlank()
+                editingUrlEntry = null
+                autoDownloadAfterUrlSave = false
+                if (shouldDownload) {
+                    onSaveCustomUrlAndDownload(entry.id, url)
+                } else {
+                    onSaveCustomUrl(entry.id, url)
+                }
+            },
+            onUseDemoMode = if (!uiState.simulatedDemoMode) {
+                {
+                    editingUrlEntry = null
+                    autoDownloadAfterUrlSave = false
+                    onToggleSimulatedDemo(true)
+                }
+            } else {
+                null
             }
         )
     }
